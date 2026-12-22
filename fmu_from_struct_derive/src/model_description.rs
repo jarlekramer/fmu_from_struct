@@ -152,46 +152,52 @@ pub fn generate_model_description(
 
     // ------------------------- ModelStructure ----------------------------------------------------
     writeln!(xml, "<ModelStructure>").unwrap();
-    let outputs: Vec<usize> = fields.iter()
-        .filter(|field| field.causality == Causality::Output)
-        .map(|field| field.value_reference).collect();
+
+    // FMI 2: <Unknown index="..."> refers to the 1-based index of the variable in
+    // <ModelVariables>, not its valueReference. FMI 3: <Output valueReference="..."> uses the
+    // valueReference. Collect both so each version can use the right one.
+    let outputs: Vec<(usize, usize)> = fields.iter()
+        .enumerate()
+        .filter(|(_, field)| field.causality == Causality::Output)
+        .map(|(index, field)| (index + 1, field.value_reference))
+        .collect();
 
     match fmi_version {
         FmiVersion::Fmi2 => {
             writeln!(xml, "    <Outputs>").unwrap();
-            for vr in &outputs {
+            for (index, _) in &outputs {
                 writeln!(
                     xml,
                     "        <Unknown index=\"{}\"/>",
-                    vr,
+                    index,
                 ).unwrap();
             }
             writeln!(xml, "    </Outputs>").unwrap();
 
             writeln!(xml, "   <InitialUnknowns>").unwrap();
-            for vr in &outputs {
+            for (index, _) in &outputs {
                 writeln!(
                     xml,
                     "        <Unknown index=\"{}\"/>",
-                    vr,
+                    index,
                 ).unwrap();
             }
             writeln!(xml, "   </InitialUnknowns>").unwrap();
         },
         FmiVersion::Fmi3 => {
-            for vr in &outputs {
+            for (_, value_reference) in &outputs {
                 writeln!(
                     xml,
                     "        <Output valueReference=\"{}\"/>",
-                    vr,
+                    value_reference,
                 ).unwrap();
             }
 
-            for vr in &outputs {
+            for (_, value_reference) in &outputs {
                 writeln!(
                     xml,
                     "        <InitialUnknown valueReference=\"{}\"/>",
-                    vr,
+                    value_reference,
                 ).unwrap();
             }
         }

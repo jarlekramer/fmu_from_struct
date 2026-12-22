@@ -137,9 +137,10 @@ fn function_signature(
 }
 
 
-/// Generates the body of a getter or setter for a type without any variables. It always returns
-/// `FmiStatus::Error`, and logs the reason. The type of the user struct is not needed, as the
-/// logger is at the start of the FMU instance.
+/// Generates the body of a getter or setter for a type without any variables. Returns
+/// `FmiStatus::Ok` if `n_value_references` is 0 (a no-op, as the standard requires), and
+/// `FmiStatus::Error` otherwise, logging the reason. The type of the user struct is not needed,
+/// as the logger is at the start of the FMU instance.
 fn no_variables_body(fmi_version: FmiVersion, field_type: &syn::Ident, access: &Access) -> TokenStream2 {
     let n_values_tokens = match fmi_version {
         FmiVersion::Fmi2 => quote! {},
@@ -150,7 +151,11 @@ fn no_variables_body(fmi_version: FmiVersion, field_type: &syn::Ident, access: &
     let fmi_type_name = FieldInformation::get_fmi_type_name(fmi_version, field_type);
 
     quote! {
-        let _ = (value_references, n_value_references, values #n_values_tokens);
+        if n_value_references == 0 {
+            return FmiStatus::Ok;
+        }
+
+        let _ = (value_references, values #n_values_tokens);
 
         match unsafe { logger_from_instance_ptr(instance_ptr) } {
             Some(logger) => logger.error(format_args!(

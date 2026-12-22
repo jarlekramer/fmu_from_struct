@@ -84,8 +84,7 @@ impl<T> FmuInstance<T> {
             );
         }
 
-        // NaN is checked explicitly, as it fails all comparisons
-        if communication_step_size.is_nan() || communication_step_size <= 0.0 {
+        if !communication_step_size.is_finite() || communication_step_size <= 0.0 {
             return Err(format!(
                 "the communication step size is {communication_step_size}, but it must be larger than zero"
             ));
@@ -183,6 +182,8 @@ mod tests {
         assert!(instance.check_step(1.0, 0.0).is_err());
         assert!(instance.check_step(1.0, -0.1).is_err());
         assert!(instance.check_step(1.0, f64::NAN).is_err());
+        assert!(instance.check_step(1.0, f64::INFINITY).is_err());
+        assert!(instance.check_step(1.0, f64::NEG_INFINITY).is_err());
         assert!(instance.check_step(f64::NAN, 0.1).is_err());
     }
 
