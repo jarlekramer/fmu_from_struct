@@ -60,7 +60,8 @@ The most important rules are:
 - The `start_value` attribute sets the start value of a field, both in the model description and in the model itself. Fields without a start value get the value from `Default`.
 - The struct must implement `Default`, which is used to create the model before the parameters are set by the importer.
 - The supported field types are `f64`, `i32`, `bool` and `String`. FMI 3 also supports `f32`, `i8`, `i16`, `i64`, `u8`, `u16`, `u32` and `u64`.
-- The `FmuFunctions` trait requires `do_step`. It also has an optional `exit_initialization_mode` function, which can be used to set up internal state from the parameters before the simulation starts.
+- The `FmuFunctions` trait requires `do_step`. It also has an optional `exit_initialization_mode` function, which can be used to set up internal state from the parameters before the simulation starts. It gets the experiment setup from the importer as an argument (`ExperimentSetup`, with the start time, and optionally the stop time and the tolerance for internal solvers). The values are only passed here, so store a copy in the struct if they are needed later.
+- The FMU itself checks that each step starts where the previous one ended (the start time for the first step), and returns an error if a step would go past the stop time.
 
 ## Building the FMU
 Running `cargo build` compiles the shared library and writes the generated model description to `target/fmu/<crate_name>/modelDescription.xml`, where it can be inspected. The same model description is also embedded in the compiled library. The file is only rewritten when the crate is recompiled, so after switching between, e.g., debug and release builds, it may show the description from a different build than the latest one. The embedded copy always matches the library it is in, and is the one that ends up in the FMU.

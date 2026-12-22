@@ -6,19 +6,6 @@ use std::ffi;
 // ------------------------------- Model management ------------------------------------------------
 #[no_mangle]
 #[allow(non_snake_case)]
-pub extern "C" fn fmi2SetupExperiment(
-    _instance: *mut ffi::c_void,
-    _tolerance_defined: i32,
-    _tolerance: f64,
-    _start_time: f64,
-    _stop_time_defined: i32,
-    _stop_time: f64,
-) -> FmiStatus {
-    FmiStatus::Ok
-}
-
-#[no_mangle]
-#[allow(non_snake_case)]
 pub extern "C" fn fmi2Terminate(
     _instance: *mut ffi::c_void,
 ) -> FmiStatus {
@@ -89,50 +76,30 @@ pub extern "C" fn fmi2GetRealOutputDerivatives(
 #[allow(non_snake_case)]
 pub extern "C" fn fmi2GetStatus(
     _instance: *mut ffi::c_void,
-    _status_kind: fmi2StatusKind,
+    _status_kind: i32, // fmi2StatusKind, as an integer to avoid undefined behaviour for invalid values
     _value: *mut FmiStatus,
 ) -> FmiStatus {
-    FmiStatus::Error
-}
-
-#[no_mangle]
-#[allow(non_snake_case)]
-pub extern "C" fn fmi2GetRealStatus(
-    _instance: *mut ffi::c_void,
-    _status_kind: fmi2StatusKind,
-    _value: *mut f64,
-) -> FmiStatus {
-    FmiStatus::Error
+    FmiStatus::Discard
 }
 
 #[no_mangle]
 #[allow(non_snake_case)]
 pub extern "C" fn fmi2GetIntegerStatus(
     _instance: *mut ffi::c_void,
-    _status_kind: fmi2StatusKind,
+    _status_kind: i32, // fmi2StatusKind, as an integer to avoid undefined behaviour for invalid values
     _value: *mut i32,
 ) -> FmiStatus {
-    FmiStatus::Error
-}
-
-#[no_mangle]
-#[allow(non_snake_case)]
-pub extern "C" fn fmi2GetBooleanStatus(
-    _instance: *mut ffi::c_void,
-    _status_kind: fmi2StatusKind,
-    _value: *mut i32,
-) -> FmiStatus {
-    FmiStatus::Error
+    FmiStatus::Discard
 }
 
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn fmi2GetStringStatus(
     _instance: *mut ffi::c_void,
-    _status_kind: fmi2StatusKind,
+    _status_kind: i32, // fmi2StatusKind, as an integer to avoid undefined behaviour for invalid values
     _value: *mut *const ffi::c_char,
 ) -> FmiStatus {
-    FmiStatus::Error
+    FmiStatus::Discard
 }
 
 // --------------------------- Model Exchange ------------------------------------------------------

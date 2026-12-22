@@ -7,15 +7,21 @@
   - the `fmuGUID` (FMI 2) or `instantiationToken` (FMI 3) is NULL or does not match the one in the model description. This means that the model description and the library do not belong together. FMUs packaged with `cargo-fmu-from-struct` always contain matching ones.
   - FMI 2: `fmuType` is not `fmi2CoSimulation`, as model exchange is not supported.
   - FMI 3: `eventModeUsed` is true, as event mode is not supported.
+- `FmuFunctions::exit_initialization_mode` now takes the experiment setup from the importer as an argument: `fn exit_initialization_mode(&mut self, experiment: &ExperimentSetup)`. Existing implementations must add the argument (e.g., `_experiment: &ExperimentSetup` if it is not used).
+- `DoStep` now returns `Error`, without calling the model, if the step does not start at the current time of the FMU (the start time for the first step, and the end of the previous step otherwise), if the step size is not larger than zero, or if the step would end after the stop time given by the importer. The standard requires this, but importers that, e.g., do not give the right start time in the experiment setup will now fail. Small floating point differences in the time are accepted.
 
 ### New features
+- The experiment setup from the importer (start time, and optionally stop time and tolerance) is now stored, instead of being ignored. It is given by `fmi2SetupExperiment` (FMI 2, which was previously an unimplemented function) and `fmi3EnterInitializationMode` (FMI 3), and passed to the model in `exit_initialization_mode` as a new type, `ExperimentSetup`. It is forgotten on `Reset`, as the importer must give a new experiment setup before the next run.
+- FMI 3: the independent variable `time` (value reference 0), which was already in the model description, can now be read with `fmi3GetFloat64`. Its value is the current time of the FMU. Setting it gives `Error`, as the standard requires.
+- FMI 2: `fmi2GetRealStatus` with `fmi2LastSuccessfulTime` and `fmi2GetBooleanStatus` with `fmi2Terminated` are implemented. They are needed by importers when an FMU asks to terminate the simulation.
 
 ### Bug fixes
 - FMI 3: `fmi3DoStep` returned `Ok` without writing its output arguments (`eventHandlingNeeded`, `terminateSimulation`, `earlyReturn` and `lastSuccessfulTime`), so importers that do not initialize them could read uninitialized memory. The outputs are now always written: the flags are `false` (events, termination and early return are not supported yet), and `lastSuccessfulTime` is the end of the step, or the start of the step if it failed. NULL output pointers give `Error`.
 - A NULL instance pointer gave undefined behaviour in all generated functions except `Reset` and `FreeInstance`. These functions (`DoStep`, `EnterInitializationMode`, `ExitInitializationMode` and all getters and setters) now return `Error` instead.
 - FMI 3: the `nValues` argument of the getters and setters was ignored, so a too small value array from the importer was written or read past its end. They now return `Error` if `nValues` is not equal to `nValueReferences` (all variables are scalars).
 - The getters and setters return `Error` if the value reference array or the value array is NULL, unless `nValueReferences` is 0.
-- FMI 2: `fmi2Instantiate` took `fmuType` as a Rust enum, so an invalid value from the importer was undefined behaviour. It is now taken as an integer.
+- FMI 2: `fmi2Instantiate` took `fmuType` as a Rust enum, so an invalid value from the importer was undefined behaviour. It is now taken as an integer. The same applies to the `fmi2StatusKind` argument of the status functions.
+- FMI 2: `fmi2GetStatus`, `fmi2GetIntegerStatus` and `fmi2GetStringStatus`, and the other status kinds of `fmi2GetRealStatus` and `fmi2GetBooleanStatus`, now return `Discard` instead of `Error`, as the standard requires for status information that the FMU does not provide.
 
 ## 0.3.0 - 2026.11.01
 

@@ -58,6 +58,7 @@ pub fn fmu_from_struct_derive(input: TokenStream) -> TokenStream {
     let get_tokens     = get_and_set::impl_get_functions(fmi_version, name, &fields);
     let set_tokens     = get_and_set::impl_set_functions(fmi_version, name, &fields);
     let do_step_tokens = do_step::impl_do_step(fmi_version, name);
+    let status_tokens  = do_step::impl_status_functions(fmi_version, name);
     let state_tokens   = state_management::impl_state_managment(fmi_version, name);
     let free_tokens    = model_management::impl_free_instance(fmi_version, name);
     let embedded_model_description_tokens = model_description::impl_embedded_model_description(
@@ -70,6 +71,7 @@ pub fn fmu_from_struct_derive(input: TokenStream) -> TokenStream {
         #get_tokens
         #set_tokens
         #do_step_tokens
+        #status_tokens
         #state_tokens
         #free_tokens
         #embedded_model_description_tokens

@@ -74,7 +74,7 @@ pub struct Spring {
 
 impl FmuFunctions for Spring {
     /// Initialize the model after the fmi interface variables has been read and set.
-    fn exit_initialization_mode(&mut self) {
+    fn exit_initialization_mode(&mut self, _experiment: &ExperimentSetup) {
         self.spring_model = Some(
             SpringModel {
                 mass: self.mass,

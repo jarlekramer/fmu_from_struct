@@ -26,6 +26,19 @@ pub fn get_instance(structure_name: &syn::Ident) -> TokenStream2 {
     }
 }
 
+/// Same as `get_instance`, but only gives the FMU instance wrapper, `fmu_instance`. Used in
+/// functions that do not need the user struct.
+pub fn get_fmu_instance(structure_name: &syn::Ident) -> TokenStream2 {
+    quote! {
+        if instance_ptr.is_null() {
+            return FmiStatus::Error;
+        }
+
+        let fmu_instance: &mut FmuInstance<#structure_name> = 
+            &mut *(instance_ptr as *mut FmuInstance<#structure_name>)
+    }
+}
+
 /// Wraps the code in `std::panic::catch_unwind`, so that panics in user code are not propagated
 /// through the C interface, which would abort the program. A panic is converted to the
 /// `panic_value`.
@@ -52,12 +65,14 @@ pub fn impl_init_functions(
         fields,
         model_description_id
     );
-    let enter_tokens = impl_enter_initialization_mode(fmi_version);
+    let setup_experiment_tokens = impl_setup_experiment(fmi_version, model_name);
+    let enter_tokens = impl_enter_initialization_mode(fmi_version, model_name);
     let exit_tokens = impl_exit_initialization_mode(fmi_version, model_name);
     let reset_tokes = impl_reset(fmi_version, model_name, fmu_info_field_name.clone());
 
     quote! {
         #instantiate_tokens
+        #setup_experiment_tokens
         #enter_tokens
         #exit_tokens
         #reset_tokes
@@ -208,34 +223,86 @@ fn impl_instantiate(
     }
 }
 
-fn impl_enter_initialization_mode(fmi_version: FmiVersion) -> TokenStream2 {
-    let function_signature = match fmi_version {
-        FmiVersion::Fmi2 => {
-            quote! { fmi2EnterInitializationMode(instance_ptr: *mut ffi::c_void) -> FmiStatus }
+/// FMI 2 only: stores the experiment setup. In FMI 3, the experiment setup is given as arguments to
+/// `fmi3EnterInitializationMode` instead.
+fn impl_setup_experiment(fmi_version: FmiVersion, structure_name: &syn::Ident) -> TokenStream2 {
+    if fmi_version != FmiVersion::Fmi2 {
+        return quote! {};
+    }
+
+    let fmu_instance_tokens = get_fmu_instance(structure_name);
+
+    quote! {
+        #[no_mangle]
+        #[allow(non_snake_case)]
+        pub extern "C" fn fmi2SetupExperiment(
+            instance_ptr: *mut ffi::c_void,
+            tolerance_defined: i32,
+            tolerance: f64,
+            start_time: f64,
+            stop_time_defined: i32,
+            stop_time: f64,
+        ) -> FmiStatus {
+            unsafe {
+                #fmu_instance_tokens;
+
+                fmu_instance.set_experiment(ExperimentSetup::from_fmi_arguments(
+                    tolerance_defined != 0,
+                    tolerance,
+                    start_time,
+                    stop_time_defined != 0,
+                    stop_time,
+                ));
+            }
+
+            FmiStatus::Ok
+        }
+    }
+}
+
+/// Enters initialization mode. FMI 3 gets the experiment setup as arguments here, while FMI 2 gets
+/// it from `fmi2SetupExperiment`, which must be called before this function.
+fn impl_enter_initialization_mode(fmi_version: FmiVersion, structure_name: &syn::Ident) -> TokenStream2 {
+    let fmu_instance_tokens = get_fmu_instance(structure_name);
+
+    match fmi_version {
+        FmiVersion::Fmi2 => quote! {
+            #[no_mangle]
+            #[allow(non_snake_case)]
+            pub extern "C" fn fmi2EnterInitializationMode(instance_ptr: *mut ffi::c_void) -> FmiStatus {
+                if instance_ptr.is_null() {
+                    return FmiStatus::Error;
+                }
+
+                FmiStatus::Ok
+            }
         },
-        FmiVersion::Fmi3 => {
-            quote! { fmi3EnterInitializationMode(
+        FmiVersion::Fmi3 => quote! {
+            #[no_mangle]
+            #[allow(non_snake_case)]
+            pub extern "C" fn fmi3EnterInitializationMode(
                 instance_ptr: *mut ffi::c_void,
                 tolerance_defined: bool,
                 tolerance: f64,
                 start_time: f64,
                 stop_time_defined: bool,
                 stop_time: f64,
-            ) -> FmiStatus }
-        },
-    };
+            ) -> FmiStatus {
+                unsafe {
+                    #fmu_instance_tokens;
 
-    // Returns code that currently does nothing, except checking the instance pointer...
-    quote! {
-        #[no_mangle]
-        #[allow(non_snake_case)]
-        pub extern "C" fn #function_signature {
-            if instance_ptr.is_null() {
-                return FmiStatus::Error;
+                    fmu_instance.set_experiment(ExperimentSetup::from_fmi_arguments(
+                        tolerance_defined,
+                        tolerance,
+                        start_time,
+                        stop_time_defined,
+                        stop_time,
+                    ));
+                }
+
+                FmiStatus::Ok
             }
-
-            FmiStatus::Ok
-        }
+        },
     }
 }
 
@@ -256,7 +323,7 @@ fn impl_exit_initialization_mode(
 
     let exit_code = catch_panic(
         quote! {
-            instance.exit_initialization_mode();
+            instance.exit_initialization_mode(&experiment);
 
             FmiStatus::Ok
         },
@@ -269,6 +336,9 @@ fn impl_exit_initialization_mode(
         pub extern "C" fn #function_signature {
             unsafe {
                 #instance_tokens;
+
+                // Copied, so that the closure in the panic handler only borrows the user struct
+                let experiment: ExperimentSetup = fmu_instance.experiment;
 
                 #exit_code
             }

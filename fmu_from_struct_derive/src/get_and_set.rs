@@ -188,7 +188,11 @@ fn impl_get_function(
 
     let check_array_tokens = check_array_arguments(fmi_version);
 
-    if filtered_fields.is_empty() {
+    // FMI 3 has the independent variable, time, as a Float64 with value reference 0. Its value is
+    // the current time of the FMU. It can only be read, so the setter is not changed.
+    let has_time_variable = fmi_version == FmiVersion::Fmi3 && field_type == "f64";
+
+    if filtered_fields.is_empty() && !has_time_variable {
         quote! {
             #function_signature {
                 FmiStatus::Error
@@ -232,6 +236,25 @@ fn impl_get_function(
             }
         };
 
+        let time_variable_tokens = if has_time_variable {
+            quote! {
+                0 => {
+                    let value = fmu_instance.current_time;
+
+                    #get_value_at_index
+                }
+            }
+        } else {
+            quote! {}
+        };
+
+        // The user struct is not used if the only variable is the time
+        let unused_instance_tokens = if filtered_fields.is_empty() {
+            quote! { let _ = &instance; }
+        } else {
+            quote! {}
+        };
+
         // Strings returned from a previous call are freed when the getter is called again
         let clear_string_buffer = if is_string {
             quote! { fmu_instance.string_buffer.clear(); }
@@ -248,10 +271,13 @@ fn impl_get_function(
 
                     #clear_string_buffer
 
+                    #unused_instance_tokens
+
                     for i in 0..n_value_references {
                         let input_value_reference = *value_references.offset(i as isize) as usize;
 
                         match input_value_reference {
+                            #time_variable_tokens
                             #(
                                 #field_value_references => {
                                     let value = instance.#field_names.clone();
