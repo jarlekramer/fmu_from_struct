@@ -63,9 +63,16 @@ pub fn impl_do_step(fmi_version: FmiVersion, structure_name: &syn::Ident) -> Tok
     // The status returned when the model asks to terminate the simulation. In FMI 3, the request
     // is given by the `terminateSimulation` output, and the step is successful. In FMI 2, the
     // standard uses `fmi2Discard`, after which the importer can check `fmi2Terminated` and
-    // `fmi2LastSuccessfulTime` with the status functions.
+    // `fmi2LastSuccessfulTime` with the status functions. The reason for the Discard is logged, as
+    // for every status that is not OK.
     let terminate_status_tokens = match fmi_version {
-        FmiVersion::Fmi2 => quote! { FmiStatus::Discard },
+        FmiVersion::Fmi2 => quote! {
+            fmu_instance.logger.discard(format_args!(
+                "fmi2DoStep: the model has asked to terminate the simulation at time {}. The step \
+                was completed, and the values at the end of the step are valid.",
+                fmu_instance.current_time,
+            ))
+        },
         FmiVersion::Fmi3 => quote! { FmiStatus::Ok },
     };
 
@@ -125,11 +132,34 @@ pub fn impl_do_step(fmi_version: FmiVersion, structure_name: &syn::Ident) -> Tok
                         let instance: &mut #structure_name = &mut fmu_instance.model;
 
                         // An error from the model and a panic are treated the same way, as a
-                        // failed step. The error message is dropped, as logging is not supported
-                        // yet.
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            instance.do_step(current_communication_point, communication_step_size).ok()
-                        })).ok().flatten()
+                        // failed step, and the message is logged
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            instance.do_step(current_communication_point, communication_step_size)
+                        }));
+
+                        match result {
+                            Ok(Ok(outcome)) => Some(outcome),
+                            Ok(Err(error)) => {
+                                fmu_instance.logger.log(LogCategory::StatusError, format_args!(
+                                    "{}: do_step failed at time {}: {}",
+                                    #function_name,
+                                    current_communication_point,
+                                    error_message(&*error),
+                                ));
+
+                                None
+                            },
+                            Err(panic_payload) => {
+                                fmu_instance.logger.log(LogCategory::StatusError, format_args!(
+                                    "{}: do_step panicked at time {}: {}",
+                                    #function_name,
+                                    current_communication_point,
+                                    panic_message(&*panic_payload),
+                                ));
+
+                                None
+                            },
+                        }
                     },
                     Err(reason) => {
                         fmu_instance.logger.log(

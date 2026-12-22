@@ -40,18 +40,6 @@ pub fn get_fmu_instance(structure_name: &syn::Ident) -> TokenStream2 {
     }
 }
 
-/// Wraps the code in `std::panic::catch_unwind`, so that panics in user code are not propagated
-/// through the C interface, which would abort the program. A panic is converted to the
-/// `panic_value`.
-pub fn catch_panic(code: TokenStream2, panic_value: TokenStream2) -> TokenStream2 {
-    quote! {
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { #code })) {
-            Ok(value) => value,
-            Err(_) => #panic_value,
-        }
-    }
-}
-
 /// Implements `Default` for the struct. Fields with a `start_value` attribute get that value, and
 /// all other fields, including private ones, get the value from `Default` for their type. This
 /// makes `Default` the single definition of the start state of the model, so that it is the same
@@ -382,33 +370,19 @@ fn impl_exit_initialization_mode(
     fmi_version: FmiVersion, 
     structure_name: &syn::Ident
 ) -> TokenStream2 {
-    let function_signature = match fmi_version {
-        FmiVersion::Fmi2 => {
-            quote! { fmi2ExitInitializationMode(instance_ptr: *mut ffi::c_void) -> FmiStatus }
-        },
-        FmiVersion::Fmi3 => {
-            quote! { fmi3ExitInitializationMode(instance_ptr: *mut ffi::c_void) -> FmiStatus }
-        },
+    let function_name = match fmi_version {
+        FmiVersion::Fmi2 => quote! { fmi2ExitInitializationMode },
+        FmiVersion::Fmi3 => quote! { fmi3ExitInitializationMode },
     };
+
+    let function_name_string = function_name.to_string();
 
     let instance_tokens = get_instance(structure_name);
     let attributes = exported_unsafe_function_attributes();
 
-    let exit_code = catch_panic(
-        quote! {
-            // An error from the model means that it can not be initialized. The error message is
-            // dropped, as logging is not supported yet.
-            match instance.exit_initialization_mode(context) {
-                Ok(()) => FmiStatus::Ok,
-                Err(_) => FmiStatus::Error,
-            }
-        },
-        quote! { FmiStatus::Error }
-    );
-
     quote! {
         #attributes
-        pub unsafe extern "C" fn #function_signature {
+        pub unsafe extern "C" fn #function_name(instance_ptr: *mut ffi::c_void) -> FmiStatus {
             unsafe {
                 #instance_tokens;
 
@@ -417,7 +391,25 @@ fn impl_exit_initialization_mode(
                 // an edition before 2021
                 let context: &InitializationContext = &fmu_instance.context;
 
-                #exit_code
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    instance.exit_initialization_mode(context)
+                }));
+
+                // An error from the model means that it can not be initialized. An error and a
+                // panic are treated the same way, and the message is logged.
+                match result {
+                    Ok(Ok(())) => FmiStatus::Ok,
+                    Ok(Err(error)) => fmu_instance.logger.error(format_args!(
+                        "{}: exit_initialization_mode failed: {}",
+                        #function_name_string,
+                        error_message(&*error),
+                    )),
+                    Err(panic_payload) => fmu_instance.logger.error(format_args!(
+                        "{}: exit_initialization_mode panicked: {}",
+                        #function_name_string,
+                        panic_message(&*panic_payload),
+                    )),
+                }
             }
         }
     }

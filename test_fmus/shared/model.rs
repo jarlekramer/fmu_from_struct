@@ -21,8 +21,10 @@ pub struct TestModel {
     pub fail_at_step: i32,
     /// The step number where `do_step` panics. Never if 0.
     pub panic_at_step: i32,
-    /// If true, `exit_initialization_mode` returns an error
+    /// If true, `exit_initialization_mode` returns an error, which has another error as its source
     pub fail_initialization: bool,
+    /// If true, `exit_initialization_mode` panics
+    pub panic_initialization: bool,
     #[fmu_from_struct(start_value = "default label")]
     /// A string parameter, to test the string getters and setters
     pub label: String,
@@ -57,6 +59,22 @@ pub struct TestModel {
     _panic_on_default: PanicOnDefault,
 }
 
+/// An error with a source, to test that the whole error chain is logged
+#[derive(Debug)]
+struct InitializationError(std::io::Error);
+
+impl std::fmt::Display for InitializationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("initialization failed")
+    }
+}
+
+impl std::error::Error for InitializationError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
 thread_local! {
     /// If true, `PanicOnDefault::default` panics. Thread local, so that the tests, which run in
     /// parallel threads, do not affect each other. The model is created on the thread that calls
@@ -85,7 +103,13 @@ impl Default for PanicOnDefault {
 impl FmuFunctions for TestModel {
     fn exit_initialization_mode(&mut self, context: &InitializationContext) -> Result<(), FmuError> {
         if self.fail_initialization {
-            return Err("initialization failed".into());
+            let source = std::io::Error::new(std::io::ErrorKind::NotFound, "settings.json was not found");
+
+            return Err(Box::new(InitializationError(source)));
+        }
+
+        if self.panic_initialization {
+            panic!("panic in exit_initialization_mode (expected by the test)");
         }
 
         let experiment = &context.experiment;

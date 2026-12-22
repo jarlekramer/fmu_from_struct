@@ -509,6 +509,26 @@ fn error_from_exit_initialization_mode() {
     instance.set_boolean("fail_initialization", true);
 
     assert_eq!(instance.initialize(0.0, None, None), FmiStatus::Error);
+
+    // The source of the error is logged too
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi2ExitInitializationMode: exit_initialization_mode failed: initialization failed\n\
+        Caused by: settings.json was not found",
+    );
+}
+
+#[test]
+fn panic_in_exit_initialization_mode_gives_error() {
+    let instance = Instance::new();
+    instance.set_boolean("panic_initialization", true);
+
+    assert_eq!(instance.initialize(0.0, None, None), FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi2ExitInitializationMode: exit_initialization_mode panicked: panic in \
+        exit_initialization_mode (expected by the test)",
+    );
 }
 
 // ------------------------------- Do step ---------------------------------------------------------
@@ -610,11 +630,15 @@ fn terminate_request() {
     // The standard way to signal termination in FMI 2: Discard, then fmi2Terminated is true and
     // fmi2LastSuccessfulTime is the end of the step
     assert_eq!(instance.do_step(0.5, 0.5), FmiStatus::Discard);
+    instance.assert_logged(
+        FmiStatus::Discard,
+        "fmi2DoStep: the model has asked to terminate the simulation at time 1. The step was \
+        completed, and the values at the end of the step are valid.",
+    );
     assert!(instance.terminated());
     assert_eq!(instance.last_successful_time(), 1.0);
 
     // No more steps
-    instance.log().clear();
     assert_eq!(instance.do_step(1.0, 0.5), FmiStatus::Error);
     instance.assert_logged(
         FmiStatus::Error,
@@ -632,6 +656,7 @@ fn error_from_do_step() {
 
     assert_eq!(instance.do_step(0.0, 0.5), FmiStatus::Ok);
     assert_eq!(instance.do_step(0.5, 0.5), FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi2DoStep: do_step failed at time 0.5: failed at step 2");
 
     // The time is still at the start of the failed step
     assert_eq!(instance.last_successful_time(), 0.5);
@@ -645,6 +670,10 @@ fn panic_in_do_step_gives_error() {
     assert_eq!(instance.initialize(0.0, None, None), FmiStatus::Ok);
 
     assert_eq!(instance.do_step(0.0, 0.5), FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi2DoStep: do_step panicked at time 0: panic at step 1 (expected by the test)",
+    );
     assert_eq!(instance.last_successful_time(), 0.0);
 }
 

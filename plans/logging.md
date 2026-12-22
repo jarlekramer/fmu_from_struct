@@ -269,11 +269,26 @@ Not changed in this step, as they are part of step 5: the messages for the error
 
 ### Step 5: Messages from the model
 
-Status: not started.
+Status: done. The existing tests of errors and panics from the model now check the messages, and a
+new test per FMI version covers a panic in `exit_initialization_mode`. The test model's
+initialization error now has a source, to test the "Caused by:" lines. 37 tests for FMI 2 and 42
+for FMI 3. `cargo test --workspace` and clippy pass, also for the expanded code with pedantic
+clippy (as in step 4), and for the examples.
 
-- [ ] `do_step` and `exit_initialization_mode`: log the `FmuError` (with its chain) or the panic
-  message, under `logStatusError`.
-- [ ] FMI 2: log the `Discard` from a termination request under `logStatusDiscard`.
+Checked with FMPy 0.3.31 and `debug_logging=True`: the `tabulated_value` example, packaged with an
+empty resources folder, now gives "[ERROR] fmi2ExitInitializationMode: exit_initialization_mode
+failed: Could not open ...\resources\value.csv: The system cannot find the file specified. (os
+error 2)", where it previously only gave status 3. It runs as before with the CSV file.
+
+- [x] `do_step` and `exit_initialization_mode`: log the `FmuError` (with its chain) or the panic
+  message, under `logStatusError`. The messages have the FMI function as a prefix, and the time for
+  `do_step` (decision 4), e.g., "fmi2DoStep: do_step failed at time 0.5: <error>" and
+  "fmi3ExitInitializationMode: exit_initialization_mode panicked: <message>". The shared
+  `catch_panic` helper in the derive crate is removed, as no function uses it any more.
+- [x] FMI 2: log the `Discard` from a termination request under `logStatusDiscard`, with the time
+  and a note that the values at the end of the step are valid. In FMI 3, the status is `OK`, and
+  nothing is logged (a test checks this).
+- [x] The comments in the generated code that said that the messages are dropped are updated.
 
 ### Step 6: Documentation and examples
 

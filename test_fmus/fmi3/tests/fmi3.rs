@@ -636,6 +636,26 @@ fn error_from_exit_initialization_mode() {
     instance.set_boolean("fail_initialization", true);
 
     assert_eq!(instance.initialize(0.0, None, None), FmiStatus::Error);
+
+    // The source of the error is logged too
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3ExitInitializationMode: exit_initialization_mode failed: initialization failed\n\
+        Caused by: settings.json was not found",
+    );
+}
+
+#[test]
+fn panic_in_exit_initialization_mode_gives_error() {
+    let instance = Instance::new();
+    instance.set_boolean("panic_initialization", true);
+
+    assert_eq!(instance.initialize(0.0, None, None), FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3ExitInitializationMode: exit_initialization_mode panicked: panic in \
+        exit_initialization_mode (expected by the test)",
+    );
 }
 
 // ------------------------------- Do step ---------------------------------------------------------
@@ -770,11 +790,12 @@ fn terminate_request() {
 
     assert_eq!(instance.do_step(0.0, 0.5), ok_step(0.5));
 
-    // A successful step, with terminateSimulation set
+    // A successful step, with terminateSimulation set. The status is OK, so nothing is logged.
     assert_eq!(
         instance.do_step(0.5, 0.5),
         StepResult { terminate_simulation: true, ..ok_step(1.0) }
     );
+    assert!(instance.log().records().is_empty());
 
     // No more steps
     assert_eq!(instance.do_step(1.0, 0.5), failed_step(1.0, true));
@@ -796,6 +817,7 @@ fn error_from_do_step() {
 
     // The time is still at the start of the failed step
     assert_eq!(instance.do_step(0.5, 0.5), failed_step(0.5, false));
+    instance.assert_logged(FmiStatus::Error, "fmi3DoStep: do_step failed at time 0.5: failed at step 2");
     assert_eq!(instance.time(), 0.5);
 }
 
@@ -806,6 +828,10 @@ fn panic_in_do_step_gives_error() {
     assert_eq!(instance.initialize(0.0, None, None), FmiStatus::Ok);
 
     assert_eq!(instance.do_step(0.0, 0.5), failed_step(0.0, false));
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3DoStep: do_step panicked at time 0: panic at step 1 (expected by the test)",
+    );
 }
 
 // ------------------------------- Unimplemented functions -----------------------------------------
