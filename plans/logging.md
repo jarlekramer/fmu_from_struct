@@ -292,24 +292,32 @@ error 2)", where it previously only gave status 3. It runs as before with the CS
 
 ### Step 6: Documentation and examples
 
-Status: not started.
+Status: done. `cargo test --workspace`, `cargo clippy --workspace --all-targets` and `cargo doc`
+pass. Both example scripts run with FMPy 0.3.31 (with a non-interactive matplotlib backend), and
+`tabulated_value/test_run/test_run.py --missing-file` prints the message from the FMU.
 
-- [ ] README: update the "Logging" row in the feature table, and add a "Log categories" row (or
-  extend the existing one). Explain in the rules list that the error messages reach the importer
-  only when debug logging is turned on, and how to do this in FMPy.
-- [ ] Update the doc comment of `FmuError`, the comments in the generated code that say that
-  messages are dropped, and the module comment in `unimplemented_functions`.
-- [ ] Turn on debug logging in the `test_run.py` scripts of the examples. For `tabulated_value`,
-  show the message for a missing file.
-- [ ] CHANGELOG: a new feature entry. Breaking-changes entries for the variadic
-  `fmi2CallbackLogger`, the unimplemented functions that become `unsafe`, and the new
-  `<LogCategories>` (which changes the guid). Remove "The message is not shown yet" from the
-  `do_step` entry.
+- [x] README: the "Logging" row in the feature table is now ⚠️ (the reason for every status that
+  is not `OK` is logged, but the model can not log its own messages), and the "Log categories" row
+  is ✅. A new item in the rules list explains what is logged, that the importer must turn on
+  logging, and how to do it in FMPy. The note on unsupported functions says that they log the
+  reason.
+- [x] Updated the doc comment of `FmuError`. The comments in the generated code and the module
+  comment in `unimplemented_functions` were updated in steps 4 and 5.
+- [x] Turned on logging in the `test_run.py` scripts of both examples
+  (`instantiate(loggingOn=True)`, which uses the default FMPy logger that prints the messages).
+  `tabulated_value` has a `--missing-file` option, which sets `file_name` to a file that does not
+  exist and shows the message from `exit_initialization_mode`.
+- [x] CHANGELOG: a new feature entry for logging. Breaking-changes entries for the new
+  `<LogCategories>` (which changes the guid / instantiation token), `SetDebugLogging` returning
+  `Error` for unknown categories, the variadic `fmi2CallbackLogger`, and the unimplemented
+  functions that become `unsafe`. Removed "The message is not shown yet" from the `do_step` entry,
+  and the part of the clippy entry that said that three unimplemented functions are no longer
+  `unsafe`, which is no longer true.
 
 ### Tests
 
-Status: in progress. The recording logger is done (step 3), and the tests for each step are added
-together with the step.
+Status: done. The tests were added together with each step. 37 tests for FMI 2 and 42 for FMI 3,
+and 12 new unit tests in `fmu_from_struct`.
 
 - [x] Add a recording logger to `test_fmus/shared/helpers.rs`. The environment pointer points to a
   `Vec<(FmiStatus, String, String)>` (status, category, message), so that every test has its own
@@ -318,7 +326,7 @@ together with the step.
   - FMI 2: stable Rust can not *define* C-variadic functions. The test logger is therefore a
     non-variadic function with the five fixed arguments, cast to the variadic type. This is fine,
     as the FMU never passes variadic arguments. The test then checks that `%` was escaped as `%%`.
-- [ ] Test cases (both versions, unless noted):
+- [x] Test cases (both versions, unless noted):
   - Nothing is logged with `loggingOn = false`. Everything is logged with `loggingOn = true`.
   - `SetDebugLogging`: on and off for all categories (`nCategories = 0`), for one category, and an
     unknown category (`Error`).

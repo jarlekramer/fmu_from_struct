@@ -107,7 +107,7 @@ Notes for later:
 - The standard also says that `instanceName` must not be NULL or empty, which is not checked. An
   empty name is currently accepted, which seems harmless.
 - The standard says that the FMU should call the logger with the reason when instantiation fails.
-  This is not possible until logging is supported.
+  Done as part of the logging plan (`plans/logging.md`).
 - Getters and setters for a type with no variables always return `Error`, also for
   `nValueReferences = 0`. Could return `Ok` for empty calls instead.
 
@@ -243,7 +243,7 @@ capability: `visible`, `noSetFMUStatePriorToCurrentPoint`, `requiredIntermediate
 
 ## Possible later work
 
-- Logging: `loggingOn`, the logger callbacks and `SetDebugLogging`. Would also make it possible to
-  show the error messages from `do_step`.
+- Logging: `loggingOn`, the logger callbacks and `SetDebugLogging`. Done in a separate plan,
+  `plans/logging.md`.
 - `<DefaultExperiment>` in the model description, e.g., set with a struct attribute.
 - `GetFMUState` / `SetFMUState`, which would make `Discard` meaningful.

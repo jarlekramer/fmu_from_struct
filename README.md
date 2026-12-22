@@ -80,6 +80,7 @@ The most important rules are:
   }
   ```
 - The FMU itself checks that each step starts where the previous one ended (the start time for the first step), and returns an error if a step would go past the stop time.
+- The reason for every error is sent to the importer through the logger callback in the FMI standard. This includes the errors and panics from `do_step` and `exit_initialization_mode`, with the source chain of the error, and the errors found by the FMU itself, e.g., a step that does not start at the right time. The messages start with the FMI function, e.g., `fmi2DoStep: do_step failed at time 0.5: ...`. As the standard requires, nothing is logged unless the importer turns on logging, with `loggingOn` at instantiation or with `SetDebugLogging`. In FMPy, use `simulate_fmu(..., debug_logging=True)`, or `instantiate(loggingOn=True)` with `FMU2Slave`. The log categories are `logStatusError` and `logStatusDiscard`. The model can not log its own messages yet.
 
 ## Building the FMU
 Running `cargo build` compiles the shared library and writes the generated model description to `target/fmu/<crate_name>/modelDescription.xml`, where it can be inspected. The same model description is also embedded in the compiled library. The file is only rewritten when the crate is recompiled, so after switching between, e.g., debug and release builds, it may show the description from a different build than the latest one. The embedded copy always matches the library it is in, and is the one that ends up in the FMU.
@@ -110,7 +111,7 @@ The table below lists the main features of the FMI standard, whether they exist 
 
 Symbols: ✅ supported, ⚠️ partially supported (see the note), ❌ not supported, – not part of this FMI version.
 
-Functions for features that are not supported are still exported, as the standard requires all functions to be present. They return `Error`, except where noted.
+Functions for features that are not supported are still exported, as the standard requires all functions to be present. They return `Error`, and log the reason, except where noted.
 
 | Feature | FMI 2.0 | FMI 3.0 | fmu_from_struct |
 |---|---|---|---|
@@ -151,7 +152,7 @@ Functions for features that are not supported are still exported, as the standar
 | Unique model id, checked at instantiation | ✅ `guid` | ✅ `instantiationToken` | ✅ Computed from the content of the model description |
 | Model information (`description`, `author`, `version`, `copyright`, `license`, ...) | ✅ | ✅ | ❌ |
 | Default experiment | ✅ `DefaultExperiment` | ✅ `DefaultExperiment` | ❌ |
-| Log categories | ✅ `LogCategories` | ✅ `LogCategories` | ❌ |
+| Log categories | ✅ `LogCategories` | ✅ `LogCategories` | ✅ `logStatusError` and `logStatusDiscard` |
 | Model structure (outputs and initial unknowns) | ✅ `Outputs`, `InitialUnknowns` | ✅ `Output`, `InitialUnknown` | ⚠️ Listed without dependencies, which means that they may depend on all inputs and parameters |
 | Vendor annotations | ✅ `VendorAnnotations` | ✅ `Annotations` | ❌ |
 | Terminals and icons | ✅ Since 2.0.4 | ✅ | ❌ |
@@ -164,7 +165,7 @@ Functions for features that are not supported are still exported, as the standar
 | Terminate | ✅ | ✅ | ⚠️ Returns `OK`, without calling the model |
 | Reset | ✅ | ✅ | ✅ The model is created again from `Default`, with the start values, as after instantiation |
 | Getting and setting variable values | ✅ | ✅ | ✅ All supported variable types |
-| Logging (logger callback and `SetDebugLogging`) | ✅ | ✅ | ❌ `SetDebugLogging` returns `OK`, but nothing is logged. Error messages from the model are dropped |
+| Logging (logger callback and `SetDebugLogging`) | ✅ | ✅ | ⚠️ The reason for every status that is not `OK` is logged, including the errors from the model, if the importer turns on logging. The model can not log its own messages yet |
 | Getting and setting the FMU state | ✅ `canGetAndSetFMUstate` | ✅ `canGetAndSetFMUState` | ❌ |
 | Serialization of the FMU state | ✅ `canSerializeFMUstate` | ✅ `canSerializeFMUState` | ❌ |
 | Directional derivatives | ✅ `providesDirectionalDerivative` | ✅ `providesDirectionalDerivatives` | ❌ |

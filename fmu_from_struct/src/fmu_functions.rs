@@ -7,8 +7,8 @@ use crate::InitializationContext;
 /// with `Err("message".into())`.
 ///
 /// An error makes the FMI function return `Error`, which means that the simulation can not
-/// continue. The message is not shown to the user yet, but is meant to be logged when logging is
-/// supported.
+/// continue. The message, followed by the messages of the errors in its source chain, is sent to
+/// the importer through the logger callback, if the importer has turned logging on.
 pub type FmuError = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,6 +1,9 @@
 '''
 Example of how to run the TabulatedValue.fmu using fmpy. The FMU reads the table from the file
 resources/value.csv, which is packaged in the FMU, and outputs the interpolated value.
+
+Run with '--missing-file' to see what happens when the file does not exist: the FMU returns an
+error from fmi2ExitInitializationMode, and the reason is printed by the logger in FMPy.
 '''
 
 from fmpy import read_model_description, extract
@@ -8,6 +11,7 @@ from fmpy.fmi2 import FMU2Slave
 
 import csv
 import shutil
+import sys
 from pathlib import Path
 import matplotlib.pyplot as plt
 
@@ -53,6 +57,9 @@ if __name__ == '__main__':
         vrs[variable.name] = variable.valueReference
 
     value_index = vrs['value']
+    file_name_index = vrs['file_name']
+
+    missing_file = '--missing-file' in sys.argv[1:]
 
     unzipdir = extract(fmu_filename)
 
@@ -67,11 +74,26 @@ if __name__ == '__main__':
     stop_time = 12.0
     step_size = 0.1
 
-    # initialize. The file_name parameter is not set, so the FMU uses the default, value.csv in the
-    # resources folder of the FMU
-    fmu.instantiate()
+    # initialize. Logging is turned on, so that the reason for an error from the FMU is printed by
+    # the default logger in FMPy. The file_name parameter is normally not set, so the FMU uses the
+    # default, value.csv in the resources folder of the FMU.
+    fmu.instantiate(loggingOn=True)
     fmu.setupExperiment(startTime=start_time, stopTime=stop_time)
     fmu.enterInitializationMode()
+
+    if missing_file:
+        fmu.setString([file_name_index], ['missing.csv'])
+
+        try:
+            fmu.exitInitializationMode()
+        except Exception as error:
+            print(f'The initialization failed, as expected: {error}')
+        finally:
+            fmu.freeInstance()
+            shutil.rmtree(unzipdir, ignore_errors=True)
+
+        sys.exit(0)
+
     fmu.exitInitializationMode()
 
     time = start_time

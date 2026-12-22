@@ -60,8 +60,9 @@ if __name__ == '__main__':
     stop_time = 20.0
     step_size = 0.1
 
-     # initialize
-    fmu.instantiate()
+    # initialize. Logging is turned on, so that the reason for an error from the FMU is printed by
+    # the default logger in FMPy
+    fmu.instantiate(loggingOn=True)
     fmu.setupExperiment(startTime=start_time)
     fmu.enterInitializationMode()
     
