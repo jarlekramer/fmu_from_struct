@@ -1,6 +1,7 @@
 //! Types that are common to all fmi versions.
 
 #[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Enum that represents the states that an fmu model can return. 
 /// 
 /// Note: technically, the fmi version 2 has an additional field called "fmi2Pending" that is not

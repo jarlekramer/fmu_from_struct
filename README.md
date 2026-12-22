@@ -97,6 +97,7 @@ This repository contains several related crates. This README is the main documen
 - `cargo-fmu-from-struct` contains a cargo subcommand that builds a crate using the macro and packages the result into a single zip file that follows the FMI standard.
 - `package_fmu_after_build` contains the old packaging tool, which is deprecated and replaced by `cargo-fmu-from-struct`. It only works with `fmu_from_struct` 0.2.x and earlier.
 - `examples` contains simple examples of how to use the macro
+- `test_fmus` contains test models and tests that call the generated FMI functions directly, for both FMI 2 and FMI 3
 
 ## Contribute
 If you would like to contribute, that's great! Please contact the repository owner for an informal discussion about how and what.

@@ -1,0 +1,81 @@
+//! The model used to test the generated FMI functions. It is shared by the `fmi2` and `fmi3` test
+//! crates, which select the FMI version with a cargo feature.
+//!
+//! The parameters decide how the model behaves, so that the tests can trigger termination
+//! requests, errors and panics. The outputs show what the model has seen, e.g., the experiment
+//! setup and the time of the last step.
+
+use fmu_from_struct::prelude::*;
+
+#[derive(Fmu, Default)]
+#[cfg_attr(feature = "fmi2", fmu_from_struct(fmi_version = 2))]
+#[cfg_attr(feature = "fmi3", fmu_from_struct(fmi_version = 3))]
+pub struct TestModel {
+    #[fmu_from_struct(parameter)]
+    #[fmu_from_struct(start_value = 2.0)]
+    /// Multiplied with the input to get the output
+    pub gain: f64,
+    /// The step number (starting at 1) where the model asks to terminate. Never if 0.
+    pub terminate_at_step: i32,
+    /// The step number where `do_step` returns an error. Never if 0.
+    pub fail_at_step: i32,
+    /// The step number where `do_step` panics. Never if 0.
+    pub panic_at_step: i32,
+    /// If true, `exit_initialization_mode` returns an error
+    pub fail_initialization: bool,
+    #[fmu_from_struct(start_value = "default label")]
+    /// A string parameter, to test the string getters and setters
+    pub label: String,
+
+    #[fmu_from_struct(input)]
+    pub input: f64,
+
+    #[fmu_from_struct(output)]
+    /// `gain * input`, updated in every step
+    pub output: f64,
+    /// The number of calls to `do_step`
+    pub steps: i32,
+    /// The start time from the experiment setup
+    pub start_time: f64,
+    /// The stop time from the experiment setup, or NaN if not defined
+    pub stop_time: f64,
+    /// The tolerance from the experiment setup, or NaN if not defined
+    pub tolerance: f64,
+    /// The `current_time` argument of the last call to `do_step`
+    pub last_step_time: f64,
+}
+
+impl FmuFunctions for TestModel {
+    fn exit_initialization_mode(&mut self, experiment: &ExperimentSetup) -> Result<(), FmuError> {
+        if self.fail_initialization {
+            return Err("initialization failed".into());
+        }
+
+        self.start_time = experiment.start_time;
+        self.stop_time = experiment.stop_time.unwrap_or(f64::NAN);
+        self.tolerance = experiment.tolerance.unwrap_or(f64::NAN);
+
+        Ok(())
+    }
+
+    fn do_step(&mut self, current_time: f64, _time_step: f64) -> Result<StepOutcome, FmuError> {
+        self.steps += 1;
+        self.last_step_time = current_time;
+
+        if self.steps == self.fail_at_step {
+            return Err(format!("failed at step {}", self.steps).into());
+        }
+
+        if self.steps == self.panic_at_step {
+            panic!("panic at step {} (expected by the test)", self.steps);
+        }
+
+        self.output = self.gain * self.input;
+
+        if self.steps == self.terminate_at_step {
+            Ok(StepOutcome::Terminate)
+        } else {
+            Ok(StepOutcome::Continue)
+        }
+    }
+}

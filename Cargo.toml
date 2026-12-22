@@ -4,6 +4,8 @@ members = [
     "fmu_from_struct_derive",
     "package_fmu_after_build",
     "cargo-fmu-from-struct",
+    "test_fmus/fmi2",
+    "test_fmus/fmi3",
 ]
 exclude = [
     "examples",

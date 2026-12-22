@@ -204,23 +204,32 @@ the call, which the macro can not guarantee for user code, and retrying is only 
 
 ### Tests
 
-There are currently only unit tests and the Python test script for the spring example. The new
-behavior needs tests that call the exported FMI functions directly.
+Status: done. 24 tests for FMI 2 and 26 for FMI 3, run by `cargo test --workspace`. Checked that
+they catch regressions by temporarily reintroducing the missing `fmi3DoStep` output writes and the
+missing `nValues` check, which made 12 of the FMI 3 tests fail.
 
-- [ ] Add two small test crates, one for FMI 2 and one for FMI 3. They must be separate, as the
-  exported function names would clash in one crate. The tests are Rust integration tests that call
-  the exported functions directly.
-- [ ] Test cases:
-  - The issue's sentinel test: initialize the `fmi3DoStep` outputs to `true`/NaN, and check that
-    they are written after a successful step.
-  - `terminateSimulation` / `fmi2Terminated` when `do_step` returns `Terminate`.
-  - `Error` when `do_step` returns an error or panics.
-  - NULL instance and output pointers.
-  - Wrong `fmuType`, guid / instantiation token and `eventModeUsed`.
-  - Too small `nValues`.
-  - Wrong first communication point, and a step past the stop time.
-  - Reading `time` in FMI 3.
+- [x] Added `test_fmus/fmi2` and `test_fmus/fmi3`, which are workspace members compiled as `rlib`.
+  They share the test model (`test_fmus/shared/model.rs`, with the FMI version selected by a cargo
+  feature) and the test helpers (`test_fmus/shared/helpers.rs`, which read value references and
+  the guid / instantiation token from the embedded model description).
+- [x] Test cases (both versions, unless noted):
+  - The issue's sentinel test (FMI 3): the `fmi3DoStep` outputs are initialized to `true`/NaN in
+    every test step, so all `DoStep` tests check that they are written.
+  - `terminateSimulation` / `fmi2Discard` + `fmi2Terminated` when `do_step` returns `Terminate`,
+    and `Error` for later steps.
+  - `Error` when `do_step` returns an error or panics, and when `exit_initialization_mode` returns
+    an error.
+  - NULL instance, NULL output pointers (FMI 3), NULL arrays and NULL string values.
+  - Wrong or NULL guid / instantiation token, wrong `fmuType` (FMI 2) and `eventModeUsed` (FMI 3).
+  - `nValues` different from `nValueReferences` (FMI 3).
+  - Wrong first communication point, gaps and steps back in time, non-positive step sizes, and
+    steps past the stop time.
+  - Reading the `time` variable, and that it can not be set (FMI 3).
   - Experiment values passed to `exit_initialization_mode`, and forgotten after `Reset`.
+  - Start values, and getters and setters for all types.
+  - Status functions (FMI 2).
+- [x] `FmiStatus` now derives `Debug`, `Clone`, `Copy`, `PartialEq` and `Eq`, so that the tests
+  can compare statuses.
 
 ## Not included
 
