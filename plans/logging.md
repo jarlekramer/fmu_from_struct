@@ -182,12 +182,20 @@ Notes:
 
 ### Step 2: Model description
 
-Status: not started.
+Status: done. A unit test in the derive crate checks the position of the element, and a test in
+each test crate checks that the categories in the model description are the same as
+`LogCategory::ALL`. `cargo test --workspace` and `cargo clippy --workspace --all-targets` pass.
 
-- [ ] Write `<LogCategories>` with one `<Category name="..." description="..."/>` per
-  `LogCategory`. In both versions, it goes after `<UnitDefinitions>` and `<TypeDefinitions>`, and
-  before `<DefaultExperiment>` and `<ModelVariables>` (to be checked against the schemas).
-- [ ] Check with FMPy's `validate_fmu` for both versions.
+- [x] Write `<LogCategories>` with one `<Category name="..." description="..."/>` per
+  `LogCategory`. In both versions, it goes after the interface type (`<CoSimulation>`),
+  `<UnitDefinitions>` and `<TypeDefinitions>`, and before `<DefaultExperiment>` and
+  `<ModelVariables>`. This is the order in FMI 3.0.2, Table 11 in section 2.4.1, where "The FMI
+  schema is based on ordered lists in a sequence". FMI 2 uses the same order. The model
+  description has neither units, type definitions nor a default experiment yet, so the element
+  comes directly after `<CoSimulation>`.
+- [x] Check with FMPy's `validate_fmu` for both versions. The spring example, packaged for FMI 2
+  and FMI 3 with `cargo-fmu-from-struct`, gives no problems with FMPy 0.3.31 (which also validates
+  against the XML schema), and FMPy reads both categories.
 
 ### Step 3: Instantiation and `SetDebugLogging`
 

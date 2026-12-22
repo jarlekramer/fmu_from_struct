@@ -119,6 +119,22 @@ pub fn generate_model_description(
         name
     ).unwrap();
 
+    // ------------------------- LogCategories -----------------------------------------------------
+    // Comes after the interface type and before the variables in both FMI versions
+
+    writeln!(xml, "<LogCategories>").unwrap();
+
+    for (category_name, category_description) in LOG_CATEGORIES {
+        writeln!(
+            xml,
+            "    <Category name=\"{}\" description=\"{}\"/>",
+            category_name,
+            category_description
+        ).unwrap();
+    }
+
+    write!(xml, "</LogCategories>\n\n").unwrap();
+
     // ------------------------- ModelVariables ----------------------------------------------------
 
     writeln!(xml, "<ModelVariables>").unwrap();
@@ -198,6 +214,15 @@ pub fn generate_model_description(
     }
 }
 
+/// The log categories of the FMU, as (name, description). Must match `LogCategory` in
+/// `fmu_from_struct`, which this crate can not depend on. The test crates in `test_fmus` check that
+/// they are the same. The descriptions are written to the XML as they are, so they must not
+/// contain characters that need escaping.
+const LOG_CATEGORIES: [(&str, &str); 2] = [
+    ("logStatusDiscard", "Log messages when returning Discard status from any function."),
+    ("logStatusError", "Log messages when returning Error status from any function."),
+];
+
 /// Placeholder for the guid / instantiationToken, replaced when the rest of the model description
 /// is generated.
 const ID_PLACEHOLDER: &str = "__FMU_FROM_STRUCT_ID__";
@@ -230,6 +255,25 @@ mod tests {
         let value_end = value_start + rest[value_start..].find('"').unwrap();
 
         rest[value_start..value_end].to_string()
+    }
+
+    #[test]
+    fn log_categories_come_before_the_variables() {
+        let fields = vec![field("mass", "f64", Causality::Parameter, 1)];
+
+        for fmi_version in [FmiVersion::Fmi2, FmiVersion::Fmi3] {
+            let xml = generate_model_description(fmi_version, "Spring", &fields).xml;
+
+            let co_simulation = xml.find("<CoSimulation").unwrap();
+            let log_categories = xml.find("<LogCategories>").unwrap();
+            let model_variables = xml.find("<ModelVariables>").unwrap();
+
+            assert!(co_simulation < log_categories && log_categories < model_variables);
+
+            for (name, _) in LOG_CATEGORIES {
+                assert!(xml.contains(&format!("<Category name=\"{name}\"")));
+            }
+        }
     }
 
     #[test]

@@ -169,6 +169,11 @@ impl Drop for Instance {
 // ------------------------------- Instantiation ---------------------------------------------------
 
 #[test]
+fn log_categories_in_model_description_match_the_logger() {
+    helpers::assert_log_categories_match(model_description());
+}
+
+#[test]
 fn instantiate_with_correct_arguments() {
     let instance = instantiate_raw(FMI2_CO_SIMULATION, Some(&guid()));
     assert!(!instance.is_null());

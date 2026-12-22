@@ -41,3 +41,25 @@ pub fn value_reference(model_description: &str, name: &str) -> u32 {
 pub fn c_string(text: &str) -> std::ffi::CString {
     std::ffi::CString::new(text).unwrap()
 }
+
+/// Returns the log categories in the model description, as (name, description)
+pub fn log_categories(model_description: &str) -> Vec<(String, String)> {
+    let start = model_description.find("<LogCategories>").expect("missing LogCategories");
+    let end = start + model_description[start..].find("</LogCategories>").unwrap();
+
+    model_description[start..end]
+        .split("<Category ")
+        .skip(1)
+        .map(|category| (attribute(category, "name"), attribute(category, "description")))
+        .collect()
+}
+
+/// Checks that the log categories in the model description, which are written by the derive
+/// macro, are the same as `LogCategory::ALL` in `fmu_from_struct`, which is used by the logger
+pub fn assert_log_categories_match(model_description: &str) {
+    let expected: Vec<(String, String)> = fmu_from_struct::LogCategory::ALL.iter()
+        .map(|category| (category.name().to_string(), category.description().to_string()))
+        .collect();
+
+    assert_eq!(log_categories(model_description), expected);
+}

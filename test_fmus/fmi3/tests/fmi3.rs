@@ -216,6 +216,11 @@ fn failed_step(time: f64, terminated: bool) -> StepResult {
 // ------------------------------- Instantiation ---------------------------------------------------
 
 #[test]
+fn log_categories_in_model_description_match_the_logger() {
+    helpers::assert_log_categories_match(model_description());
+}
+
+#[test]
 fn instantiate_with_correct_arguments() {
     let instance = instantiate_raw(Some(&instantiation_token()), false, false);
     assert!(!instance.is_null());
