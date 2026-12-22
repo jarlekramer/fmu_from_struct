@@ -9,7 +9,7 @@
 //! loaded. IMPORTANT: none of the functions actually do anything, so they will not work as intended
 //! for cases where they are needed. Most of them return an error. The exceptions are:
 //! - Functions that importers may call during a normal co-simulation, where doing nothing is valid
-//!   behavior: `Terminate` and `SetDebugLogging`, which return OK.
+//!   behavior: `Terminate`, which returns OK.
 //! - The FMI 2 status functions for status information that the FMU does not provide
 //!   (`fmi2GetStatus`, `fmi2GetIntegerStatus` and `fmi2GetStringStatus`), which return Discard, as
 //!   required by the standard.

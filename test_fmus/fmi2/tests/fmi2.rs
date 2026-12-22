@@ -45,9 +45,18 @@ fn guid() -> String {
 
 /// Calls `fmi2Instantiate` with the given type and guid, and returns the raw instance pointer
 fn instantiate_raw(fmu_type: i32, guid: Option<&str>) -> *mut c_void {
+    instantiate_with_log(fmu_type, guid, None, false)
+}
+
+/// Calls `fmi2Instantiate` with the given type and guid, and a logger that records the messages in
+/// the given log, if any. Returns the raw instance pointer.
+fn instantiate_with_log(fmu_type: i32, guid: Option<&str>, log: Option<&helpers::Log>, logging_on: bool) -> *mut c_void {
     let name = c_string("test");
     let guid = guid.map(c_string);
     let resource_path = c_string(RESOURCE_PATH);
+
+    // The struct is only needed during the call, as the FMU copies what it needs
+    let callbacks = log.map(helpers::Log::fmi2_callbacks);
 
     unsafe {
         fmi2Instantiate(
@@ -55,22 +64,51 @@ fn instantiate_raw(fmu_type: i32, guid: Option<&str>) -> *mut c_void {
             fmu_type,
             guid.as_ref().map_or(ptr::null(), |guid| guid.as_ptr()),
             resource_path.as_ptr(),
-            ptr::null(),
+            callbacks.as_ref().map_or(ptr::null(), ptr::from_ref),
             0,
-            0,
+            i32::from(logging_on),
         )
     }
 }
 
-/// An instance of the test model, freed when dropped
-struct Instance(*mut c_void);
+/// An instance of the test model, freed when dropped. Has a log if created with `with_log`, which
+/// is dropped after the instance is freed.
+struct Instance(*mut c_void, Option<Box<helpers::Log>>);
 
 impl Instance {
     fn new() -> Self {
         let instance = instantiate_raw(FMI2_CO_SIMULATION, Some(&guid()));
         assert!(!instance.is_null());
 
-        Self(instance)
+        Self(instance, None)
+    }
+
+    /// Creates an instance with a logger that records the messages
+    fn with_log(logging_on: bool) -> Self {
+        let log = Box::<helpers::Log>::default();
+
+        let instance = instantiate_with_log(FMI2_CO_SIMULATION, Some(&guid()), Some(&log), logging_on);
+        assert!(!instance.is_null());
+
+        Self(instance, Some(log))
+    }
+
+    fn log(&self) -> &helpers::Log {
+        self.1.as_deref().expect("instance created without a log")
+    }
+
+    fn set_debug_logging(&self, logging_on: bool, categories: &[&str]) -> FmiStatus {
+        let categories: Vec<std::ffi::CString> = categories.iter().map(|name| c_string(name)).collect();
+        let pointers: Vec<*const c_char> = categories.iter().map(|name| name.as_ptr()).collect();
+
+        unsafe {
+            fmi2SetDebugLogging(
+                self.0,
+                i32::from(logging_on),
+                pointers.len(),
+                if pointers.is_empty() { ptr::null() } else { pointers.as_ptr() },
+            )
+        }
     }
 
     /// Sets up the experiment and initializes the model, after setting the given parameters.
@@ -190,6 +228,124 @@ fn instantiate_rejects_wrong_or_null_guid() {
 fn instantiate_rejects_model_exchange_and_invalid_types() {
     assert!(instantiate_raw(FMI2_MODEL_EXCHANGE, Some(&guid())).is_null());
     assert!(instantiate_raw(7, Some(&guid())).is_null());
+}
+
+// ------------------------------- Logging ---------------------------------------------------------
+
+/// Instantiates with a recording logger, and returns the messages
+fn instantiation_messages(fmu_type: i32, guid: Option<&str>, logging_on: bool) -> Vec<helpers::LogRecord> {
+    let log = helpers::Log::default();
+
+    let instance = instantiate_with_log(fmu_type, guid, Some(&log), logging_on);
+    assert!(instance.is_null());
+
+    log.records()
+}
+
+#[test]
+fn instantiation_failures_are_logged() {
+    let records = instantiation_messages(FMI2_CO_SIMULATION, Some("wrong-guid"), true);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].status, FmiStatus::Error);
+    assert_eq!(records[0].category, "logStatusError");
+    assert_eq!(records[0].instance_name.as_deref(), Some("test"));
+    assert_eq!(
+        records[0].message,
+        format!(
+            "fmi2Instantiate: the fmuGUID is 'wrong-guid', but the FMU has '{}'. The model description \
+            and the binary do not belong to the same build of the model.",
+            guid()
+        )
+    );
+
+    let records = instantiation_messages(FMI2_CO_SIMULATION, None, true);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].message, "fmi2Instantiate: the fmuGUID is NULL");
+
+    let records = instantiation_messages(FMI2_MODEL_EXCHANGE, Some(&guid()), true);
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0].message,
+        "fmi2Instantiate: fmuType is 0, but only fmi2CoSimulation (1) is supported"
+    );
+}
+
+#[test]
+fn panic_in_default_is_logged() {
+    set_panic_on_default(true);
+    let records = instantiation_messages(FMI2_CO_SIMULATION, Some(&guid()), true);
+    set_panic_on_default(false);
+
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0].message,
+        "fmi2Instantiate: creating the model with Default panicked: Default panicked (expected by the test)"
+    );
+}
+
+#[test]
+fn nothing_is_logged_with_logging_off() {
+    assert!(instantiation_messages(FMI2_CO_SIMULATION, Some("wrong-guid"), false).is_empty());
+}
+
+#[test]
+fn logging_on_without_callbacks_does_not_crash() {
+    let name = c_string("test");
+    let guid = c_string("wrong-guid");
+
+    let instance = unsafe {
+        fmi2Instantiate(name.as_ptr(), FMI2_CO_SIMULATION, guid.as_ptr(), ptr::null(), ptr::null(), 0, 1)
+    };
+    assert!(instance.is_null());
+
+    // The callback functions are given, but the logger is NULL
+    let callbacks = fmi2CallbackFunctions {
+        logger: None,
+        allocate_memory: None,
+        free_memory: None,
+        step_finished: None,
+        component_environment: ptr::null_mut(),
+    };
+
+    let instance = unsafe {
+        fmi2Instantiate(name.as_ptr(), FMI2_CO_SIMULATION, guid.as_ptr(), ptr::null(), &callbacks, 0, 1)
+    };
+    assert!(instance.is_null());
+}
+
+#[test]
+fn set_debug_logging_turns_categories_on_and_off() {
+    let instance = Instance::with_log(false);
+
+    // An unknown category is an error, but it is not logged, as logging is off
+    assert_eq!(instance.set_debug_logging(true, &["logAll"]), FmiStatus::Error);
+    assert!(instance.log().records().is_empty());
+
+    // All categories on
+    assert_eq!(instance.set_debug_logging(true, &[]), FmiStatus::Ok);
+    assert_eq!(instance.set_debug_logging(true, &["logAll"]), FmiStatus::Error);
+    assert_eq!(
+        instance.log().messages(),
+        vec!["fmi2SetDebugLogging: unknown log category 'logAll'. The log categories of the FMU are: \
+            logStatusDiscard, logStatusError"]
+    );
+    instance.log().clear();
+
+    // Only the error category off
+    assert_eq!(instance.set_debug_logging(false, &["logStatusError"]), FmiStatus::Ok);
+    assert_eq!(instance.set_debug_logging(true, &["logAll"]), FmiStatus::Error);
+    assert!(instance.log().records().is_empty());
+
+    // On again, also after a reset, as the logging settings belong to the instance
+    assert_eq!(instance.set_debug_logging(true, &["logStatusDiscard", "logStatusError"]), FmiStatus::Ok);
+    assert_eq!(instance.reset(), FmiStatus::Ok);
+    assert_eq!(instance.set_debug_logging(true, &["logAll"]), FmiStatus::Error);
+    assert_eq!(instance.log().records().len(), 1);
+}
+
+#[test]
+fn set_debug_logging_with_null_instance() {
+    assert_eq!(unsafe { fmi2SetDebugLogging(ptr::null_mut(), 1, 0, ptr::null()) }, FmiStatus::Error);
 }
 
 // ------------------------------- Getters and setters ---------------------------------------------

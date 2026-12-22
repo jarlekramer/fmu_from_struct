@@ -21,19 +21,6 @@ pub extern "C" fn fmi2CancelStep(
 }
 
 // ------------------------------- Getting and setting variables -----------------------------------
-/// Logging is not supported yet, so the request is ignored. Returns OK, as importers may call this
-/// function whenever logging is enabled, and fail if it returns an error.
-#[no_mangle]
-#[allow(non_snake_case)]
-pub extern "C" fn fmi2SetDebugLogging(
-    _instance: *mut ffi::c_void,
-    _logging_on: i32,
-    _n_categories: usize,
-    _categories: *const *const ffi::c_char,
-) -> FmiStatus {
-    FmiStatus::Ok
-}
-
 #[no_mangle]
 #[allow(non_snake_case)]
 pub extern "C" fn fmi2GetDirectionalDerivative(

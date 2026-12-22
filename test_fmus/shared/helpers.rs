@@ -63,3 +63,110 @@ pub fn assert_log_categories_match(model_description: &str) {
 
     assert_eq!(log_categories(model_description), expected);
 }
+
+// ------------------------------- Recording logger ------------------------------------------------
+
+use std::cell::RefCell;
+use std::ffi::{c_char, c_void, CStr};
+
+use fmu_from_struct::prelude::{fmi2CallbackFunctions, fmi2CallbackLogger, FmiStatus};
+
+/// A message logged by the FMU
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogRecord {
+    pub status: FmiStatus,
+    pub category: String,
+    pub message: String,
+    /// The instance name, which is only passed to the logger in FMI 2
+    pub instance_name: Option<String>,
+}
+
+/// The messages logged by an FMU instance. The environment pointer given to the FMU points to it,
+/// so it must not be moved while the instance is alive, e.g., by keeping it in a `Box`.
+#[derive(Default)]
+pub struct Log(RefCell<Vec<LogRecord>>);
+
+impl Log {
+    /// The environment pointer to give to the instantiate function
+    pub fn environment(&self) -> *mut c_void {
+        std::ptr::from_ref(self).cast_mut().cast()
+    }
+
+    pub fn records(&self) -> Vec<LogRecord> {
+        self.0.borrow().clone()
+    }
+
+    pub fn messages(&self) -> Vec<String> {
+        self.0.borrow().iter().map(|record| record.message.clone()).collect()
+    }
+
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    /// The FMI 2 callback functions, with a logger that records the messages in this log
+    pub fn fmi2_callbacks(&self) -> fmi2CallbackFunctions {
+        // The FMI 2 logger is C-variadic, which can not be defined in stable Rust. `record_fmi2`
+        // has the five fixed arguments, and is cast to the variadic type. This works, as the FMU
+        // never passes variadic arguments.
+        let logger = unsafe {
+            std::mem::transmute::<
+                extern "C" fn(*mut c_void, *const c_char, FmiStatus, *const c_char, *const c_char),
+                fmi2CallbackLogger,
+            >(record_fmi2)
+        };
+
+        fmi2CallbackFunctions {
+            logger: Some(logger),
+            allocate_memory: None,
+            free_memory: None,
+            step_finished: None,
+            component_environment: self.environment(),
+        }
+    }
+
+    /// The FMI 3 log message callback, which records the messages in the log given as the instance
+    /// environment
+    pub fn fmi3_callback() -> fmu_from_struct::prelude::fmi3LogMessageCallback {
+        record_fmi3
+    }
+
+    fn push(environment: *mut c_void, record: LogRecord) {
+        let log = unsafe { &*environment.cast::<Log>() };
+        log.0.borrow_mut().push(record);
+    }
+}
+
+fn string_from_ptr(pointer: *const c_char) -> String {
+    assert!(!pointer.is_null());
+    unsafe { CStr::from_ptr(pointer) }.to_string_lossy().into_owned()
+}
+
+extern "C" fn record_fmi2(
+    environment: *mut c_void,
+    instance_name: *const c_char,
+    status: FmiStatus,
+    category: *const c_char,
+    message: *const c_char,
+) {
+    Log::push(environment, LogRecord {
+        status,
+        category: string_from_ptr(category),
+        message: string_from_ptr(message),
+        instance_name: Some(string_from_ptr(instance_name)),
+    });
+}
+
+extern "C" fn record_fmi3(
+    environment: *mut c_void,
+    status: FmiStatus,
+    category: *const c_char,
+    message: *const c_char,
+) {
+    Log::push(environment, LogRecord {
+        status,
+        category: string_from_ptr(category),
+        message: string_from_ptr(message),
+        instance_name: None,
+    });
+}

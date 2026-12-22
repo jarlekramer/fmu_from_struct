@@ -144,9 +144,9 @@ fn impl_instantiate(
                 fmu_type: i32,
                 fmu_guid: *const ffi::c_char,
                 resource_path: *const ffi::c_char,
-                _functions: *const fmi2CallbackFunctions,
+                functions: *const fmi2CallbackFunctions,
                 _visible: i32,
-                _logging_on: i32,
+                logging_on: i32,
             ) -> *mut ffi::c_void 
         },
         FmiVersion::Fmi3 => quote! {
@@ -156,48 +156,92 @@ fn impl_instantiate(
                 instantiation_token: *const ffi::c_char,
                 resource_path: *const ffi::c_char,
                 _visible: bool,
-                _logging_on: bool,
+                logging_on: bool,
                 event_mode_used: bool,
                 _early_return_allowed: bool,
                 _required_intermediate_variables: *const u32,
                 _n_required_intermediate_variables: usize,
-                _instance_environment: *mut ffi::c_void,
-                _log_message: Option<fmi3LogMessageCallback>,
+                instance_environment: *mut ffi::c_void,
+                log_message: Option<fmi3LogMessageCallback>,
                 _intermediate_update: Option<fmi3IntermediateUpdateCallback>,
             ) -> *mut ffi::c_void 
         },
     };
 
+    // The logger is created first, so that the reason for a failed instantiation can be logged,
+    // as the standard requires. It copies what it needs from the arguments.
+    let create_logger_tokens = match fmi_version {
+        FmiVersion::Fmi2 => quote! {
+            let logger = Logger::from_fmi2_arguments(functions, instance_name, logging_on != 0);
+        },
+        FmiVersion::Fmi3 => quote! {
+            let logger = Logger::from_fmi3_arguments(log_message, instance_environment, logging_on);
+        },
+    };
+
+    let (function_name, id_name) = match fmi_version {
+        FmiVersion::Fmi2 => ("fmi2Instantiate", "fmuGUID"),
+        FmiVersion::Fmi3 => ("fmi3InstantiateCoSimulation", "instantiationToken"),
+    };
+
+    let id_argument = match fmi_version {
+        FmiVersion::Fmi2 => quote! { fmu_guid },
+        FmiVersion::Fmi3 => quote! { instantiation_token },
+    };
+
     // Checks of the arguments, which give NULL if they fail:
-    // - The guid / instantiation token must be the same as in the model description, as otherwise
-    //   the model description and the library do not belong together. The standard does not allow
-    //   NULL.
     // - FMI 2: only co-simulation is supported.
     // - FMI 3: event mode is not supported (hasEventMode is not set in the model description), and
     //   the standard says that the FMU must raise an error if the importer asks for it.
-    let check_arguments_tokens = match fmi_version {
+    // - The guid / instantiation token must be the same as in the model description, as otherwise
+    //   the model description and the library do not belong together. The standard does not allow
+    //   NULL.
+    let check_interface_tokens = match fmi_version {
         FmiVersion::Fmi2 => quote! {
             if fmu_type != fmi2Type::fmi2CoSimulation as i32 {
-                return ptr::null_mut();
-            }
+                logger.log(LogCategory::StatusError, format_args!(
+                    "fmi2Instantiate: fmuType is {}, but only fmi2CoSimulation ({}) is supported",
+                    fmu_type,
+                    fmi2Type::fmi2CoSimulation as i32,
+                ));
 
-            if fmu_guid.is_null() ||
-                ffi::CStr::from_ptr(fmu_guid).to_bytes() != #model_description_id.as_bytes()
-            {
                 return ptr::null_mut();
             }
         },
         FmiVersion::Fmi3 => quote! {
             if event_mode_used {
-                return ptr::null_mut();
-            }
+                logger.log(LogCategory::StatusError, format_args!(
+                    "fmi3InstantiateCoSimulation: eventModeUsed is true, but the FMU does not support event mode"
+                ));
 
-            if instantiation_token.is_null() ||
-                ffi::CStr::from_ptr(instantiation_token).to_bytes() != #model_description_id.as_bytes()
-            {
                 return ptr::null_mut();
             }
         },
+    };
+
+    let check_id_tokens = quote! {
+        if #id_argument.is_null() {
+            logger.log(LogCategory::StatusError, format_args!(
+                "{}: the {} is NULL", #function_name, #id_name
+            ));
+
+            return ptr::null_mut();
+        }
+
+        let given_id = ffi::CStr::from_ptr(#id_argument);
+
+        if given_id.to_bytes() != #model_description_id.as_bytes() {
+            logger.log(LogCategory::StatusError, format_args!(
+                "{}: the {} is '{}', but the FMU has '{}'. The model description and the binary \
+                do not belong to the same build of the model.",
+                #function_name,
+                #id_name,
+                given_id.to_string_lossy(),
+                #model_description_id,
+            ));
+
+            return ptr::null_mut();
+        }
     };
 
     let fmi_major_version: u32 = match fmi_version {
@@ -205,33 +249,48 @@ fn impl_instantiate(
         FmiVersion::Fmi3 => 3,
     };
 
-    let instantiate_code = catch_panic(
-        quote! {
-            // The instance name and resource path are stored in the wrapper, and passed to the
-            // model in exit_initialization_mode
-            let instance_info = InstanceInfo::from_fmi_arguments(
-                instance_name,
-                resource_path,
-                #fmi_major_version,
-            );
-
-            // The box is needed to avoid the model to be dropped when it goes out of scope.
-            let fmu_instance = Box::new(
-                // The logger is created from the arguments in a later step of the logging plan
-                FmuInstance::new(#structure_name::default(), instance_info, Logger::default())
-            );
-
-            Box::into_raw(fmu_instance).cast::<ffi::c_void>()
-        },
-        quote! { ptr::null_mut() }
-    );
-    
     quote! {
         #function_signature {
             unsafe {
-                #check_arguments_tokens
+                #create_logger_tokens
 
-                #instantiate_code
+                #check_interface_tokens
+
+                #check_id_tokens
+
+                // The model is created with Default, which may panic in user code, e.g., for a
+                // private field with a custom Default. The instance name and resource path are
+                // stored in the wrapper, and passed to the model in exit_initialization_mode.
+                let created = std::panic::catch_unwind(|| {
+                    let model = #structure_name::default();
+
+                    let instance_info = InstanceInfo::from_fmi_arguments(
+                        instance_name,
+                        resource_path,
+                        #fmi_major_version,
+                    );
+
+                    (model, instance_info)
+                });
+
+                match created {
+                    Ok((model, instance_info)) => {
+                        // The box is needed to avoid the model to be dropped when it goes out of
+                        // scope.
+                        let fmu_instance = Box::new(FmuInstance::new(model, instance_info, logger));
+
+                        Box::into_raw(fmu_instance).cast::<ffi::c_void>()
+                    },
+                    Err(panic_payload) => {
+                        logger.log(LogCategory::StatusError, format_args!(
+                            "{}: creating the model with Default panicked: {}",
+                            #function_name,
+                            panic_message(&*panic_payload),
+                        ));
+
+                        ptr::null_mut()
+                    },
+                }
             }
         }
     }

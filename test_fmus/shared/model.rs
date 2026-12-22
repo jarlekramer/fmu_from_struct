@@ -51,6 +51,35 @@ pub struct TestModel {
     /// Private field with a type that is not a path, which the macro must ignore. Previously, the
     /// search for the `FmuInfo` field made the macro panic for such fields.
     _private_array: [f64; 2],
+
+    /// Private field with a custom `Default`, which panics if requested by the test, to test that
+    /// a panic when the model is created is handled
+    _panic_on_default: PanicOnDefault,
+}
+
+thread_local! {
+    /// If true, `PanicOnDefault::default` panics. Thread local, so that the tests, which run in
+    /// parallel threads, do not affect each other. The model is created on the thread that calls
+    /// the instantiate function.
+    static PANIC_ON_DEFAULT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Makes the creation of the model with `Default` panic on the current thread, until it is set to
+/// false again
+pub fn set_panic_on_default(panic: bool) {
+    PANIC_ON_DEFAULT.with(|flag| flag.set(panic));
+}
+
+struct PanicOnDefault;
+
+impl Default for PanicOnDefault {
+    fn default() -> Self {
+        if PANIC_ON_DEFAULT.with(std::cell::Cell::get) {
+            panic!("Default panicked (expected by the test)");
+        }
+
+        PanicOnDefault
+    }
 }
 
 impl FmuFunctions for TestModel {

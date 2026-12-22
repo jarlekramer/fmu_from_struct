@@ -337,19 +337,6 @@ pub extern "C" fn fmi3GetShiftFraction(
     FmiStatus::Error
 }
 
-/// Logging is not supported yet, so the request is ignored. Returns OK, as importers may call this
-/// function whenever logging is enabled, and fail if it returns an error.
-#[no_mangle]
-#[allow(non_snake_case)]
-pub extern "C" fn fmi3SetDebugLogging(
-    _instance: *mut ffi::c_void,
-    _loggingOn: bool,
-    _nCategories: usize,
-    _categories: *const *const ffi::c_char,
-) -> FmiStatus {
-    FmiStatus::Ok
-}
-
 #[no_mangle]
 #[allow(non_snake_case)]
 pub extern "C" fn fmi3SetBinary(

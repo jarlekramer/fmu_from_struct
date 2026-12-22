@@ -37,6 +37,17 @@ fn instantiation_token() -> String {
 /// Calls `fmi3InstantiateCoSimulation` with the given token and flags, and returns the raw
 /// instance pointer
 fn instantiate_raw(token: Option<&str>, event_mode_used: bool, early_return_allowed: bool) -> *mut c_void {
+    instantiate_with_log(token, event_mode_used, early_return_allowed, None, false)
+}
+
+/// Same as `instantiate_raw`, but with a logger that records the messages in the given log, if any
+fn instantiate_with_log(
+    token: Option<&str>,
+    event_mode_used: bool,
+    early_return_allowed: bool,
+    log: Option<&helpers::Log>,
+    logging_on: bool,
+) -> *mut c_void {
     let name = c_string("test");
     let token = token.map(c_string);
     let resource_path = c_string(RESOURCE_PATH);
@@ -47,13 +58,13 @@ fn instantiate_raw(token: Option<&str>, event_mode_used: bool, early_return_allo
             token.as_ref().map_or(ptr::null(), |token| token.as_ptr()),
             resource_path.as_ptr(),
             false,
-            false,
+            logging_on,
             event_mode_used,
             early_return_allowed,
             ptr::null(),
             0,
-            ptr::null_mut(),
-            None,
+            log.map_or(ptr::null_mut(), helpers::Log::environment),
+            log.map(|_| helpers::Log::fmi3_callback()),
             None,
         )
     }
@@ -70,14 +81,43 @@ struct StepResult {
 }
 
 /// An instance of the test model, freed when dropped
-struct Instance(*mut c_void);
+/// Has a log if created with `with_log`, which is dropped after the instance is freed.
+struct Instance(*mut c_void, Option<Box<helpers::Log>>);
 
 impl Instance {
     fn new() -> Self {
         let instance = instantiate_raw(Some(&instantiation_token()), false, false);
         assert!(!instance.is_null());
 
-        Self(instance)
+        Self(instance, None)
+    }
+
+    /// Creates an instance with a logger that records the messages
+    fn with_log(logging_on: bool) -> Self {
+        let log = Box::<helpers::Log>::default();
+
+        let instance = instantiate_with_log(Some(&instantiation_token()), false, false, Some(&log), logging_on);
+        assert!(!instance.is_null());
+
+        Self(instance, Some(log))
+    }
+
+    fn log(&self) -> &helpers::Log {
+        self.1.as_deref().expect("instance created without a log")
+    }
+
+    fn set_debug_logging(&self, logging_on: bool, categories: &[&str]) -> FmiStatus {
+        let categories: Vec<std::ffi::CString> = categories.iter().map(|name| c_string(name)).collect();
+        let pointers: Vec<*const c_char> = categories.iter().map(|name| name.as_ptr()).collect();
+
+        unsafe {
+            fmi3SetDebugLogging(
+                self.0,
+                logging_on,
+                pointers.len(),
+                if pointers.is_empty() { ptr::null() } else { pointers.as_ptr() },
+            )
+        }
     }
 
     fn enter_initialization_mode(&self, start_time: f64, stop_time: Option<f64>, tolerance: Option<f64>) {
@@ -241,6 +281,114 @@ fn instantiate_rejects_wrong_or_null_token() {
 #[test]
 fn instantiate_rejects_event_mode() {
     assert!(instantiate_raw(Some(&instantiation_token()), true, false).is_null());
+}
+
+// ------------------------------- Logging ---------------------------------------------------------
+
+/// Instantiates with a recording logger, and returns the messages
+fn instantiation_messages(token: Option<&str>, event_mode_used: bool, logging_on: bool) -> Vec<helpers::LogRecord> {
+    let log = helpers::Log::default();
+
+    let instance = instantiate_with_log(token, event_mode_used, false, Some(&log), logging_on);
+    assert!(instance.is_null());
+
+    log.records()
+}
+
+#[test]
+fn instantiation_failures_are_logged() {
+    let records = instantiation_messages(Some("wrong-token"), false, true);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].status, FmiStatus::Error);
+    assert_eq!(records[0].category, "logStatusError");
+    assert_eq!(records[0].instance_name, None);
+    assert_eq!(
+        records[0].message,
+        format!(
+            "fmi3InstantiateCoSimulation: the instantiationToken is 'wrong-token', but the FMU has '{}'. \
+            The model description and the binary do not belong to the same build of the model.",
+            instantiation_token()
+        )
+    );
+
+    let records = instantiation_messages(None, false, true);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].message, "fmi3InstantiateCoSimulation: the instantiationToken is NULL");
+
+    let records = instantiation_messages(Some(&instantiation_token()), true, true);
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0].message,
+        "fmi3InstantiateCoSimulation: eventModeUsed is true, but the FMU does not support event mode"
+    );
+}
+
+#[test]
+fn panic_in_default_is_logged() {
+    set_panic_on_default(true);
+    let records = instantiation_messages(Some(&instantiation_token()), false, true);
+    set_panic_on_default(false);
+
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0].message,
+        "fmi3InstantiateCoSimulation: creating the model with Default panicked: Default panicked \
+        (expected by the test)"
+    );
+}
+
+#[test]
+fn nothing_is_logged_with_logging_off() {
+    assert!(instantiation_messages(Some("wrong-token"), false, false).is_empty());
+}
+
+#[test]
+fn logging_on_without_callback_does_not_crash() {
+    let name = c_string("test");
+    let token = c_string("wrong-token");
+
+    let instance = unsafe {
+        fmi3InstantiateCoSimulation(
+            name.as_ptr(), token.as_ptr(), ptr::null(), false, true, false, false,
+            ptr::null(), 0, ptr::null_mut(), None, None,
+        )
+    };
+    assert!(instance.is_null());
+}
+
+#[test]
+fn set_debug_logging_turns_categories_on_and_off() {
+    let instance = Instance::with_log(false);
+
+    // An unknown category is an error, but it is not logged, as logging is off
+    assert_eq!(instance.set_debug_logging(true, &["logEvents"]), FmiStatus::Error);
+    assert!(instance.log().records().is_empty());
+
+    // All categories on
+    assert_eq!(instance.set_debug_logging(true, &[]), FmiStatus::Ok);
+    assert_eq!(instance.set_debug_logging(true, &["logEvents"]), FmiStatus::Error);
+    assert_eq!(
+        instance.log().messages(),
+        vec!["fmi3SetDebugLogging: unknown log category 'logEvents'. The log categories of the FMU \
+            are: logStatusDiscard, logStatusError"]
+    );
+    instance.log().clear();
+
+    // Only the error category off
+    assert_eq!(instance.set_debug_logging(false, &["logStatusError"]), FmiStatus::Ok);
+    assert_eq!(instance.set_debug_logging(true, &["logEvents"]), FmiStatus::Error);
+    assert!(instance.log().records().is_empty());
+
+    // On again, also after a reset, as the logging settings belong to the instance
+    assert_eq!(instance.set_debug_logging(true, &["logStatusDiscard", "logStatusError"]), FmiStatus::Ok);
+    assert_eq!(instance.reset(), FmiStatus::Ok);
+    assert_eq!(instance.set_debug_logging(true, &["logEvents"]), FmiStatus::Error);
+    assert_eq!(instance.log().records().len(), 1);
+}
+
+#[test]
+fn set_debug_logging_with_null_instance() {
+    assert_eq!(unsafe { fmi3SetDebugLogging(ptr::null_mut(), true, 0, ptr::null()) }, FmiStatus::Error);
 }
 
 // ------------------------------- Getters and setters ---------------------------------------------

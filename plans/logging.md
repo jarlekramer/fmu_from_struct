@@ -94,7 +94,7 @@ Proposed. To be confirmed before implementation.
   failures. FMI 3 says "must not be called", which is stronger than the requirement to log the
   reason. FMI 2 says the logger "should only be called" for enabled categories.
   - Consequence: users only see the messages if the importer turns on debug logging (e.g., in
-    FMPy, `simulate_fmu(..., debug_logging=True)`, to be checked). This must be documented in the
+    FMPy, `simulate_fmu(..., debug_logging=True)`, which was checked in step 3). This must be documented in the
     README, and the example `test_run.py` scripts should turn it on.
   - Alternative: always log `Error` messages, and only let `loggingOn` control the other
     categories. This is friendlier, and arguably allowed by the FMI 2 wording ("Which LogCategories
@@ -199,16 +199,29 @@ each test crate checks that the categories in the model description are the same
 
 ### Step 3: Instantiation and `SetDebugLogging`
 
-Status: not started.
+Status: done. New tests in both test crates (6 for FMI 2 and 6 for FMI 3), with a recording logger
+in `test_fmus/shared/helpers.rs` (the planned test helper, see "Tests"). `cargo test --workspace`
+and `cargo clippy --workspace --all-targets` pass, and the spring example passes clippy for both
+FMI versions. Also checked with FMPy 0.3.31, with the spring example packaged for FMI 2 and FMI 3:
+a normal run with `debug_logging=True` works, and an FMU with a wrong guid / instantiation token in
+the model description prints the message when `debug_logging=True`, and nothing when it is false.
 
-- [ ] `fmi2Instantiate` / `fmi3InstantiateCoSimulation`: create the `Logger` first, before the
+- [x] `fmi2Instantiate` / `fmi3InstantiateCoSimulation`: create the `Logger` first, before the
   argument checks, and log the reason for every NULL return: wrong `fmuType`, `eventModeUsed`, NULL
   or wrong guid / instantiation token (with the expected and given values), and a panic in
   `Default`. The logger is then moved into the `FmuInstance`.
-- [ ] Keep the logger on `Reset`, as it belongs to the instance and not to the simulation run.
-- [ ] Implement `fmi2SetDebugLogging` and `fmi3SetDebugLogging`, through
-  `logger_from_instance_ptr`. They can stay in `unimplemented_functions` (or move to a new module,
-  as they are no longer unimplemented).
+  - The model and the `InstanceInfo` are created in a `catch_unwind` of their own, instead of
+    the shared `catch_panic` helper, which drops the panic payload. The logger stays outside the
+    closure, so that it can log the panic.
+- [x] Keep the logger on `Reset`, as it belongs to the instance and not to the simulation run.
+  `Reset` only replaces the user struct and the simulation run, so nothing had to change. A test
+  checks that the logging settings are kept.
+- [x] Implement `fmi2SetDebugLogging` and `fmi3SetDebugLogging`, through
+  `logger_from_instance_ptr`. They are moved to a new module, `fmu_from_struct/src/debug_logging.rs`,
+  which is re-exported in the prelude in the same way as the unimplemented functions. A NULL
+  instance gives `Error`.
+- [x] Added to the shared test model: a private field whose `Default` panics when the test asks
+  for it (with a thread-local flag, so that parallel tests are not affected).
 
 ### Step 4: Messages for the FMU's own errors
 
@@ -253,9 +266,10 @@ Status: not started.
 
 ### Tests
 
-Status: not started.
+Status: in progress. The recording logger is done (step 3), and the tests for each step are added
+together with the step.
 
-- [ ] Add a recording logger to `test_fmus/shared/helpers.rs`. The environment pointer points to a
+- [x] Add a recording logger to `test_fmus/shared/helpers.rs`. The environment pointer points to a
   `Vec<(FmiStatus, String, String)>` (status, category, message), so that every test has its own
   log without global state.
   - FMI 3: an ordinary `extern "C"` function.

@@ -1,5 +1,6 @@
 pub mod fmi_types;
 pub mod unimplemented_functions;
+pub mod debug_logging;
 
 mod experiment_setup;
 mod fmu_functions;
@@ -24,6 +25,7 @@ pub mod prelude {
     pub use super::fmi_types::fmi2::*;
     pub use super::fmi_types::common::*;
     pub use super::unimplemented_functions::*;
+    pub use super::debug_logging::*;
     pub use super::FmuFunctions;
     pub use super::FmuError;
     pub use super::StepOutcome;
@@ -32,5 +34,5 @@ pub mod prelude {
     pub use super::ExperimentSetup;
     pub use super::InstanceInfo;
     pub use super::FmuInstance;
-    pub use super::Logger;
+    pub use super::{Logger, LogCategory, error_message, panic_message};
 }
