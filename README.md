@@ -4,7 +4,7 @@ A derive macro for automatically setting up FMU models in Rust
 ## Development Status
 **WARNING:** This crate is still in development. Bugs can be expected in the current version and breaking changes are to be expected in future versions. The reason it is released openly is mostly to allow people interested in the purpose of this crate (see below) to contribute to and comment on the development.
 
-Only the most fundamental functionality in the FMI standard is so far implemented. However, this is often enough for simple models and use cases. The library is therefore used to implement FMUs from Rust code in separate projects related to maritime research. One example is an FMU-version of the [Stormbird library](https://github.com/NTNU-IMT/stormbird). The basic functionality seems to work as intended.
+Only the most fundamental functionality in the FMI standard is so far implemented (see [Supported FMI Features](#supported-fmi-features) for details). However, this is often enough for simple models and use cases. The library is therefore used to implement FMUs from Rust code in separate projects related to maritime research. One example is an FMU-version of the [Stormbird library](https://github.com/NTNU-IMT/stormbird). The basic functionality seems to work as intended.
 
 ## Purpose
 Automate the implementation of a functional mockup interface for models written in Rust. That is, automatically generate everything from initialization, setters and getters, model description files and everything else needed for an FMI-model. The only thing you have to write is the do-step function. Custom initialization functionality is also possible, but optional (only required sometimes)
@@ -89,6 +89,91 @@ A plain `cargo build` can not produce the FMU on its own, as cargo has no way to
 Check the [examples](https://github.com/jarlekramer/fmu_from_struct/tree/main/examples) folder for more complete code examples on how to use this macro. In particular, there is an example called "spring" which attempts to show the most important ways to use this macro with a simple spring model, including how to use the optional `FmuInfo` field, how to select the FMI version with cargo features, and how to run the FMU from Python with [FMPy](https://github.com/CATIA-Systems/FMPy).
 
 Another example, from an external github page, is the implementation of the [stormbird lifting line FMU](https://github.com/NTNU-IMT/stormbird/tree/main/interfaces/fmus/stormbird_lifting_line). This example is more complex than the basic spring example, but the same basic steps and architecture are used.
+
+## Supported FMI Features
+The table below lists the main features of the FMI standard, whether they exist in FMI 2.0 and FMI 3.0, and whether `fmu_from_struct` supports them. Features that exist in both versions are given a common name, with the version-specific names in the FMI columns.
+
+Symbols: ✅ supported, ⚠️ partially supported (see the note), ❌ not supported, – not part of this FMI version.
+
+Functions for features that are not supported are still exported, as the standard requires all functions to be present. They return `Error`, except where noted.
+
+| Feature | FMI 2.0 | FMI 3.0 | fmu_from_struct |
+|---|---|---|---|
+| **Interface types** | | | |
+| Co-simulation | ✅ | ✅ | ✅ |
+| Model exchange | ✅ | ✅ | ❌ Instantiation fails |
+| Scheduled execution | – | ✅ | ❌ Instantiation fails |
+| **Variable types** | | | |
+| 64-bit floating point | ✅ `Real` | ✅ `Float64` | ✅ `f64` |
+| 32-bit floating point | – | ✅ `Float32` | ✅ `f32` (FMI 3) |
+| 32-bit signed integer | ✅ `Integer` | ✅ `Int32` | ✅ `i32` |
+| Other integer types | – | ✅ `Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64` | ✅ `i8`, `i16`, `i64`, `u8`, `u16`, `u32`, `u64` (FMI 3) |
+| Boolean | ✅ `Boolean` | ✅ `Boolean` | ✅ `bool` |
+| String | ✅ `String` | ✅ `String` | ✅ `String` |
+| Enumeration | ✅ | ✅ | ❌ |
+| Binary | – | ✅ | ❌ |
+| Clock | – | ✅ | ❌ |
+| Arrays | – | ✅ `Dimension` | ❌ Only scalars |
+| **Causality** | | | |
+| Parameter | ✅ `parameter` | ✅ `parameter` | ✅ |
+| Input | ✅ `input` | ✅ `input` | ✅ |
+| Output | ✅ `output` | ✅ `output` | ✅ |
+| Local variable | ✅ `local` | ✅ `local` | ❌ Private fields are not exposed |
+| Calculated parameter | ✅ `calculatedParameter` | ✅ `calculatedParameter` | ❌ |
+| Independent variable (time) | ✅ `independent` (implicit if not given) | ✅ `independent` | ⚠️ FMI 3: `time` is declared and can be read. FMI 2: implicit |
+| Structural parameter (e.g., array sizes) | – | ✅ `structuralParameter` | ❌ |
+| **Variable attributes** | | | |
+| Start value | ✅ | ✅ | ✅ `start_value`, or the value from `Default` |
+| Variability | ✅ `constant`, `fixed`, `tunable`, `discrete`, `continuous` | ✅ Same as FMI 2 | ⚠️ Fixed by causality: `fixed` for parameters, `discrete` for inputs and outputs. No tunable parameters |
+| Initialization kind | ✅ `initial` | ✅ `initial` | ❌ The default from the standard is used |
+| Description | ✅ | ✅ | ❌ |
+| Units and display units | ✅ `UnitDefinitions` | ✅ `UnitDefinitions` | ❌ |
+| Type definitions | ✅ `TypeDefinitions`, `declaredType` | ✅ `TypeDefinitions`, `declaredType` | ❌ |
+| Min, max and nominal values | ✅ | ✅ | ❌ |
+| Aliases | ✅ Shared value reference | ✅ `Alias` element | ❌ |
+| Derivative relations (`derivative`, `reinit`) | ✅ | ✅ | ❌ |
+| **Model description** | | | |
+| Unique model id, checked at instantiation | ✅ `guid` | ✅ `instantiationToken` | ✅ Computed from the content of the model description |
+| Model information (`description`, `author`, `version`, `copyright`, `license`, ...) | ✅ | ✅ | ❌ |
+| Default experiment | ✅ `DefaultExperiment` | ✅ `DefaultExperiment` | ❌ |
+| Log categories | ✅ `LogCategories` | ✅ `LogCategories` | ❌ |
+| Model structure (outputs and initial unknowns) | ✅ `Outputs`, `InitialUnknowns` | ✅ `Output`, `InitialUnknown` | ⚠️ Listed without dependencies, which means that they may depend on all inputs and parameters |
+| Vendor annotations | ✅ `VendorAnnotations` | ✅ `Annotations` | ❌ |
+| Terminals and icons | ✅ Since 2.0.4 | ✅ | ❌ |
+| Build configuration (for source code FMUs) | ✅ `SourceFiles`, `buildDescription.xml` | ✅ `buildDescription.xml` | ❌ |
+| **Common functions** | | | |
+| Instantiation and freeing of instances | ✅ | ✅ | ✅ Several instances per process are supported |
+| Experiment setup (start time, stop time, tolerance) | ✅ `fmi2SetupExperiment` | ✅ Arguments to `fmi3EnterInitializationMode` | ✅ Passed to `exit_initialization_mode`. The stop time is enforced in `DoStep` |
+| Initialization mode | ✅ | ✅ | ✅ Custom code in `exit_initialization_mode` |
+| Configuration mode | – | ✅ `fmi3EnterConfigurationMode` | ❌ |
+| Terminate | ✅ | ✅ | ⚠️ Returns `OK`, without calling the model |
+| Reset | ✅ | ✅ | ✅ The model is created again from `Default` |
+| Getting and setting variable values | ✅ | ✅ | ✅ All supported variable types |
+| Logging (logger callback and `SetDebugLogging`) | ✅ | ✅ | ❌ `SetDebugLogging` returns `OK`, but nothing is logged. Error messages from the model are dropped |
+| Getting and setting the FMU state | ✅ `canGetAndSetFMUstate` | ✅ `canGetAndSetFMUState` | ❌ |
+| Serialization of the FMU state | ✅ `canSerializeFMUstate` | ✅ `canSerializeFMUState` | ❌ |
+| Directional derivatives | ✅ `providesDirectionalDerivative` | ✅ `providesDirectionalDerivatives` | ❌ |
+| Adjoint derivatives | – | ✅ `providesAdjointDerivatives` | ❌ |
+| Variable dependencies at run time | – | ✅ `fmi3GetVariableDependencies` | ❌ |
+| Event mode and discrete state updates | ⚠️ Model exchange only | ✅ | ❌ |
+| **Co-simulation** | | | |
+| Taking a step | ✅ `fmi2DoStep` | ✅ `fmi3DoStep` | ✅ Custom code in `do_step`. The time of each step is checked |
+| Variable communication step size | ✅ `canHandleVariableCommunicationStepSize` | ✅ `canHandleVariableCommunicationStepSize` | ✅ |
+| Fixed internal step size | – | ✅ `fixedInternalStepSize` | ❌ |
+| Model asks to terminate the simulation | ✅ `fmi2Discard` and `fmi2Terminated` status | ✅ `terminateSimulation` output of `fmi3DoStep` | ✅ `StepOutcome::Terminate` |
+| Status information after a step | ✅ `fmi2GetStatus` and similar | ✅ Output arguments of `fmi3DoStep` | ⚠️ FMI 2: only `fmi2LastSuccessfulTime` and `fmi2Terminated` |
+| Asynchronous steps | ✅ `canRunAsynchronuously`, `fmi2CancelStep` | – | ❌ |
+| Input derivatives (interpolation of inputs) | ✅ `canInterpolateInputs` | – | ❌ |
+| Output derivatives | ✅ `maxOutputDerivativeOrder` | ✅ `maxOutputDerivativeOrder` | ❌ |
+| Event mode in co-simulation | – | ✅ `hasEventMode` | ❌ Instantiation fails if requested |
+| Early return from a step | – | ✅ `mightReturnEarlyFromDoStep`, `canReturnEarlyAfterIntermediateUpdate` | ❌ |
+| Intermediate update callback | – | ✅ `providesIntermediateUpdate` | ❌ |
+| **Packaging (with `cargo-fmu-from-struct`)** | | | |
+| FMU zip file with model description and binary | ✅ | ✅ | ✅ |
+| Resources folder | ✅ | ✅ | ✅ The path is available to the model through `FmuInfo` |
+| Binaries for several platforms in one FMU | ✅ | ✅ | ❌ One platform per FMU |
+| Source code FMUs | ✅ | ✅ | ❌ |
+| Documentation, licenses and other optional folders | ✅ `documentation`, `licenses`, `extra` | ✅ `documentation`, `licenses`, `extra` | ❌ |
 
 ## Folder Structure
 This repository contains several related crates. This README is the main documentation for all of them.
