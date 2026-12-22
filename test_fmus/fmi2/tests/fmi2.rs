@@ -9,7 +9,7 @@ use std::path::Path;
 use std::ptr;
 
 use fmu_from_struct::prelude::*;
-use fmu_from_struct::unimplemented_functions::fmi2::fmi2GetStatus;
+use fmu_from_struct::unimplemented_functions::fmi2::{fmi2CancelStep, fmi2EnterEventMode, fmi2GetStatus, fmi2Terminate};
 use fmu_from_struct_test_fmi2::*;
 
 use helpers::c_string;
@@ -71,30 +71,34 @@ fn instantiate_with_log(fmu_type: i32, guid: Option<&str>, log: Option<&helpers:
     }
 }
 
-/// An instance of the test model, freed when dropped. Has a log if created with `with_log`, which
-/// is dropped after the instance is freed.
-struct Instance(*mut c_void, Option<Box<helpers::Log>>);
+/// An instance of the test model, freed when dropped. It has a logger that records the messages in
+/// the log, which is dropped after the instance is freed.
+struct Instance(*mut c_void, Box<helpers::Log>);
 
 impl Instance {
+    /// Creates an instance with logging on, so that the tests can check the messages
     fn new() -> Self {
-        let instance = instantiate_raw(FMI2_CO_SIMULATION, Some(&guid()));
-        assert!(!instance.is_null());
-
-        Self(instance, None)
+        Self::with_log(true)
     }
 
-    /// Creates an instance with a logger that records the messages
+    /// Creates an instance with logging on or off
     fn with_log(logging_on: bool) -> Self {
         let log = Box::<helpers::Log>::default();
 
         let instance = instantiate_with_log(FMI2_CO_SIMULATION, Some(&guid()), Some(&log), logging_on);
         assert!(!instance.is_null());
 
-        Self(instance, Some(log))
+        Self(instance, log)
     }
 
     fn log(&self) -> &helpers::Log {
-        self.1.as_deref().expect("instance created without a log")
+        &self.1
+    }
+
+    /// Checks that exactly one message has been logged since the last check, with the given
+    /// status, the category for the status, and the message. Clears the log.
+    fn assert_logged(&self, status: FmiStatus, message: &str) {
+        helpers::assert_logged(self.log(), status, message);
     }
 
     fn set_debug_logging(&self, logging_on: bool, categories: &[&str]) -> FmiStatus {
@@ -404,8 +408,16 @@ fn unknown_value_reference_gives_error() {
 
     // Value reference of a variable with another type
     assert_eq!(unsafe { fmi2GetReal(instance.0, &vr("steps"), 1, &mut value) }, FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        &format!("fmi2GetReal: {} is not the value reference of a Real variable", vr("steps")),
+    );
+
     assert_eq!(unsafe { fmi2GetReal(instance.0, &1000, 1, &mut value) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi2GetReal: 1000 is not the value reference of a Real variable");
+
     assert_eq!(unsafe { fmi2SetReal(instance.0, &1000, 1, &value) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi2SetReal: 1000 is not the value reference of a Real variable");
 }
 
 #[test]
@@ -413,13 +425,22 @@ fn null_arrays_give_error_unless_empty() {
     let instance = Instance::new();
     let mut value = 0.0;
 
+    let get_message = "fmi2GetReal: the array of value references or the array of values is NULL, but \
+        nValueReferences is 1";
+    let set_message = get_message.replace("fmi2GetReal", "fmi2SetReal");
+
     assert_eq!(unsafe { fmi2GetReal(instance.0, ptr::null(), 1, &mut value) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, get_message);
     assert_eq!(unsafe { fmi2GetReal(instance.0, &vr("gain"), 1, ptr::null_mut()) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, get_message);
     assert_eq!(unsafe { fmi2SetReal(instance.0, ptr::null(), 1, &value) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, &set_message);
     assert_eq!(unsafe { fmi2SetReal(instance.0, &vr("gain"), 1, ptr::null()) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, &set_message);
 
     assert_eq!(unsafe { fmi2GetReal(instance.0, ptr::null(), 0, ptr::null_mut()) }, FmiStatus::Ok);
     assert_eq!(unsafe { fmi2SetReal(instance.0, ptr::null(), 0, ptr::null()) }, FmiStatus::Ok);
+    assert!(instance.log().records().is_empty());
 }
 
 #[test]
@@ -428,6 +449,24 @@ fn null_string_value_gives_error() {
     let value: *const c_char = ptr::null();
 
     assert_eq!(unsafe { fmi2SetString(instance.0, &vr("label"), 1, &value) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi2SetString: the value for label is NULL");
+}
+
+#[test]
+fn string_with_nul_character_gives_error() {
+    let instance = Instance::new();
+
+    // A C string can not contain NUL characters, so the value is set directly in the model
+    let fmu_instance = unsafe { &mut *instance.0.cast::<FmuInstance<TestModel>>() };
+    fmu_instance.model.label = "a\0b".to_string();
+
+    let mut value: *const c_char = ptr::null();
+
+    assert_eq!(unsafe { fmi2GetString(instance.0, &vr("label"), 1, &mut value) }, FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi2GetString: the value of label contains a NUL character, which can not be passed as a C string",
+    );
 }
 
 // ------------------------------- Experiment setup and initialization -----------------------------
@@ -494,6 +533,9 @@ fn successful_steps() {
     assert_eq!(instance.get_real("output"), 6.0);
     assert!((instance.last_successful_time() - 2.0).abs() < 1e-12);
     assert!(!instance.terminated());
+
+    // Nothing is logged when everything is OK
+    assert!(instance.log().records().is_empty());
 }
 
 #[test]
@@ -502,6 +544,11 @@ fn first_step_must_start_at_start_time() {
     assert_eq!(instance.initialize(1.0, None, None), FmiStatus::Ok);
 
     assert_eq!(instance.do_step(0.0, 0.1), FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi2DoStep: the step starts at 0, but the current time of the FMU is 1. The first step must \
+        start at the start time, and the other steps at the end of the previous step.",
+    );
     assert_eq!(instance.get_integer("steps"), 0, "the model must not be called");
 }
 
@@ -522,8 +569,20 @@ fn step_size_must_be_positive() {
     assert_eq!(instance.initialize(0.0, None, None), FmiStatus::Ok);
 
     assert_eq!(instance.do_step(0.0, 0.0), FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi2DoStep: the communication step size is 0, but it must be larger than zero",
+    );
     assert_eq!(instance.do_step(0.0, -0.1), FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi2DoStep: the communication step size is -0.1, but it must be larger than zero",
+    );
     assert_eq!(instance.do_step(0.0, f64::NAN), FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi2DoStep: the communication step size is NaN, but it must be larger than zero",
+    );
     assert_eq!(instance.get_integer("steps"), 0);
 }
 
@@ -533,6 +592,7 @@ fn steps_can_not_go_past_stop_time() {
     assert_eq!(instance.initialize(0.0, Some(1.0), None), FmiStatus::Ok);
 
     assert_eq!(instance.do_step(0.0, 1.5), FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi2DoStep: the step ends at 1.5, which is after the stop time 1");
     assert_eq!(instance.do_step(0.0, 1.0), FmiStatus::Ok, "ending exactly at the stop time");
     assert_eq!(instance.do_step(1.0, 0.1), FmiStatus::Error);
     assert_eq!(instance.get_integer("steps"), 1);
@@ -554,7 +614,13 @@ fn terminate_request() {
     assert_eq!(instance.last_successful_time(), 1.0);
 
     // No more steps
+    instance.log().clear();
     assert_eq!(instance.do_step(1.0, 0.5), FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi2DoStep: the model has asked to terminate the simulation, so no more steps can be taken \
+        until the instance is reset",
+    );
     assert_eq!(instance.get_integer("steps"), 2);
 }
 
@@ -592,9 +658,25 @@ fn status_that_is_not_provided_gives_discard() {
     let mut status = FmiStatus::Ok;
 
     assert_eq!(unsafe { fmi2GetRealStatus(instance.0, FMI2_DO_STEP_STATUS, &mut real) }, FmiStatus::Discard);
+    instance.assert_logged(
+        FmiStatus::Discard,
+        "fmi2GetRealStatus: the FMU does not provide status kind 0. Only fmi2LastSuccessfulTime (2) is \
+        provided.",
+    );
     assert_eq!(unsafe { fmi2GetRealStatus(instance.0, 99, &mut real) }, FmiStatus::Discard);
+    instance.assert_logged(
+        FmiStatus::Discard,
+        "fmi2GetRealStatus: the FMU does not provide status kind 99. Only fmi2LastSuccessfulTime (2) is \
+        provided.",
+    );
     assert_eq!(unsafe { fmi2GetBooleanStatus(instance.0, FMI2_DO_STEP_STATUS, &mut boolean) }, FmiStatus::Discard);
-    assert_eq!(fmi2GetStatus(instance.0, FMI2_DO_STEP_STATUS, &mut status), FmiStatus::Discard);
+    instance.assert_logged(
+        FmiStatus::Discard,
+        "fmi2GetBooleanStatus: the FMU does not provide status kind 0. Only fmi2Terminated (3) is \
+        provided.",
+    );
+    assert_eq!(unsafe { fmi2GetStatus(instance.0, FMI2_DO_STEP_STATUS, &mut status) }, FmiStatus::Discard);
+    instance.assert_logged(FmiStatus::Discard, "fmi2GetStatus: the FMU does not provide this status information");
 }
 
 #[test]
@@ -602,7 +684,29 @@ fn status_functions_with_null_value_give_error() {
     let instance = Instance::new();
 
     assert_eq!(unsafe { fmi2GetRealStatus(instance.0, FMI2_LAST_SUCCESSFUL_TIME, ptr::null_mut()) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi2GetRealStatus: value is NULL");
     assert_eq!(unsafe { fmi2GetBooleanStatus(instance.0, FMI2_TERMINATED, ptr::null_mut()) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi2GetBooleanStatus: value is NULL");
+}
+
+// ------------------------------- Unimplemented functions -----------------------------------------
+
+#[test]
+fn unimplemented_functions_log_the_reason() {
+    let instance = Instance::new();
+
+    assert_eq!(unsafe { fmi2CancelStep(instance.0) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi2CancelStep is not supported by fmu_from_struct");
+
+    assert_eq!(unsafe { fmi2EnterEventMode(instance.0) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi2EnterEventMode is not supported by fmu_from_struct");
+
+    // Terminate is accepted, and returns OK without a message
+    assert_eq!(fmi2Terminate(instance.0), FmiStatus::Ok);
+    assert!(instance.log().records().is_empty());
+
+    // Nothing to log to for a NULL instance
+    assert_eq!(unsafe { fmi2CancelStep(ptr::null_mut()) }, FmiStatus::Error);
 }
 
 // ------------------------------- Reset -----------------------------------------------------------
@@ -634,6 +738,25 @@ fn reset_forgets_the_simulation_run() {
     // The instance information belongs to the instance, and is passed to the model again
     assert_eq!(instance.get_string("instance_name"), "test");
     assert_resource_path(&instance.get_string("resource_path"));
+}
+
+#[test]
+fn panic_in_default_during_reset_is_logged() {
+    let instance = Instance::new();
+    instance.set_real("gain", -1.5);
+
+    set_panic_on_default(true);
+    let status = instance.reset();
+    set_panic_on_default(false);
+
+    assert_eq!(status, FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi2Reset: creating the model with Default panicked: Default panicked (expected by the test)",
+    );
+
+    // The old model is kept
+    assert_eq!(instance.get_real("gain"), -1.5);
 }
 
 // ------------------------------- NULL instance ---------------------------------------------------

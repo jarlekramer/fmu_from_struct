@@ -455,17 +455,10 @@ pub fn impl_reset(
         FmiVersion::Fmi3 => quote! { fmi3Reset },
     };
 
+    let function_name_string = function_name.to_string();
+
     let instance_tokens = get_instance(structure_name);
     let attributes = exported_unsafe_function_attributes();
-
-    let reset_code = catch_panic(
-        quote! {
-            *instance = #structure_name::default();
-
-            FmiStatus::Ok
-        },
-        quote! { FmiStatus::Error }
-    );
 
     quote! {
         #attributes
@@ -473,7 +466,20 @@ pub fn impl_reset(
             unsafe {
                 #instance_tokens;
 
-                let status = #reset_code;
+                // The model is created again with Default, which may panic in user code. The old
+                // model is kept in that case.
+                let status = match std::panic::catch_unwind(#structure_name::default) {
+                    Ok(model) => {
+                        *instance = model;
+
+                        FmiStatus::Ok
+                    },
+                    Err(panic_payload) => fmu_instance.logger.error(format_args!(
+                        "{}: creating the model with Default panicked: {}",
+                        #function_name_string,
+                        panic_message(&*panic_payload),
+                    )),
+                };
 
                 // The experiment setup and time belong to a single simulation run, and must be
                 // given again by the importer before the next run. The instance information is

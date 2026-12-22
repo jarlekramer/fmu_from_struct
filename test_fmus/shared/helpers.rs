@@ -170,3 +170,21 @@ extern "C" fn record_fmi3(
         instance_name: None,
     });
 }
+
+/// Checks that the log has exactly one message, with the given status, the category for the
+/// status, and the message. Clears the log, so that the next check only sees new messages.
+pub fn assert_logged(log: &Log, status: FmiStatus, message: &str) {
+    let category = match status {
+        FmiStatus::Discard => "logStatusDiscard",
+        FmiStatus::Error => "logStatusError",
+        _ => panic!("no log category for status {:?}", status),
+    };
+
+    let records = log.records();
+    log.clear();
+
+    assert_eq!(records.len(), 1, "expected one message, got {:?}", records);
+    assert_eq!(records[0].message, message);
+    assert_eq!(records[0].status, status);
+    assert_eq!(records[0].category, category);
+}

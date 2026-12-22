@@ -225,20 +225,47 @@ the model description prints the message when `debug_logging=True`, and nothing 
 
 ### Step 4: Messages for the FMU's own errors
 
-Status: not started.
+Status: done. The test instances in both test crates now always have a recording logger with
+logging on, and the existing tests of every `Error` and `Discard` path check the exact message,
+status and category (with `helpers::assert_logged`). New tests: NUL characters in strings, types
+without variables (FMI 3), unimplemented functions, the other interface types (FMI 3) and a panic
+in `Default` during `Reset`. 36 tests for FMI 2 and 41 for FMI 3. `cargo test --workspace` and
+`cargo clippy --workspace --all-targets` pass, and the spring example passes clippy for both FMI
+versions.
 
-- [ ] Log the reason for every `Error` and `Discard` returned by the generated functions:
+The expanded code was also checked with pedantic clippy as ordinary source, as in the commit that
+made the generated code pass clippy, for both the spring example and the test model, and both FMI
+versions. The only warnings are from `derive(Clone)`, `thread_local!` and the models' own code.
+How (`cargo expand` is not installed): `RUSTC_BOOTSTRAP=1 cargo rustc --lib -- -Zunpretty=expanded`,
+remove the `#[fmu_from_struct(...)]` helper attributes and inner doc comments, enable the unstable
+features that the std macros expand to, and run `RUSTC_BOOTSTRAP=1 cargo clippy -- -W
+clippy::pedantic` in a scratch crate.
+
+- [x] Log the reason for every `Error` and `Discard` returned by the generated functions:
   - `DoStep`: terminated earlier, invalid step size, wrong start of the step (with both times),
-    past the stop time, NULL output pointers (FMI 3). `is_valid_step` should return the reason
-    instead of a `bool`.
+    past the stop time, NULL output pointers (FMI 3). `is_valid_step` is replaced by
+    `check_step`, which returns the reason as a `Result<(), String>`.
   - Getters and setters: unknown value reference, `nValues` mismatch (FMI 3), NULL arrays, NULL
-    string values, strings with interior NUL, and setting `time` (FMI 3).
-  - FMI 2 status functions: the `Discard` for status kinds that are not provided.
-  - `Reset`: a panic in `Default`.
-- [ ] Unimplemented functions: log "`<function>` is not supported by fmu_from_struct" before
-  returning `Error`. This needs the instance pointer, so the functions that take it become
-  `unsafe extern "C"`, the same as the generated ones. This is breaking only for Rust code that
-  calls them directly.
+    string values, strings with interior NUL, and setting `time` (FMI 3). The messages use the
+    variable names, which the generated code knows. Setting `time` now has an arm of its own,
+    instead of being an unknown value reference.
+  - Getters and setters for a type without variables, which do not know the user struct, use
+    `logger_from_instance_ptr` (e.g., "fmi3GetFloat32: the FMU has no Float32 variables").
+  - FMI 2 status functions: the `Discard` for status kinds that are not provided, and `Error` for
+    a NULL value.
+  - `Reset`: a panic in `Default`. It has its own `catch_unwind` with the payload, and the old
+    model is kept.
+- [x] Unimplemented functions: log "`<function>` is not supported by fmu_from_struct" before
+  returning `Error`, and "`<function>`: the FMU does not provide this status information" before
+  returning `Discard` (`fmi2GetStatus`, `fmi2GetIntegerStatus` and `fmi2GetStringStatus`). They
+  are now `unsafe extern "C"`, with a `# Safety` section. `Terminate` is unchanged, as it returns
+  `OK`. `fmi3InstantiateModelExchange` and `fmi3InstantiateScheduledExecution` create a temporary
+  `Logger` from their arguments to log why they return NULL, and stay safe functions, as they do
+  not dereference pointers.
+
+Not changed in this step, as they are part of step 5: the messages for the errors and panics from
+`do_step` and `exit_initialization_mode`, and the `Discard` when the model asks to terminate in FMI
+2. The comments in the generated code that say that these messages are dropped are still there.
 
 ### Step 5: Messages from the model
 

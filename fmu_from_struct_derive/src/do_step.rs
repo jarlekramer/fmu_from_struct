@@ -38,6 +38,11 @@ pub fn impl_do_step(fmi_version: FmiVersion, structure_name: &syn::Ident) -> Tok
 
     let fmu_instance_tokens = get_fmu_instance(structure_name);
 
+    let function_name = match fmi_version {
+        FmiVersion::Fmi2 => "fmi2DoStep",
+        FmiVersion::Fmi3 => "fmi3DoStep",
+    };
+
     // The output arguments in FMI 3 are required, so NULL pointers are an error
     let check_outputs_tokens = match fmi_version {
         FmiVersion::Fmi2 => quote! {},
@@ -47,7 +52,10 @@ pub fn impl_do_step(fmi_version: FmiVersion, structure_name: &syn::Ident) -> Tok
                 early_return.is_null() ||
                 last_successful_time.is_null()
             {
-                return FmiStatus::Error;
+                return fmu_instance.logger.error(format_args!(
+                    "fmi3DoStep: one or more of the output arguments (eventHandlingNeeded, \
+                    terminateSimulation, earlyReturn and lastSuccessfulTime) are NULL"
+                ));
             }
         },
     };
@@ -109,19 +117,28 @@ pub fn impl_do_step(fmi_version: FmiVersion, structure_name: &syn::Ident) -> Tok
                 // The step must start at the current time of the FMU, have a positive step size,
                 // not go past the stop time, and not come after a request to terminate. The model
                 // is not called otherwise.
-                let outcome: Option<StepOutcome> = if fmu_instance.is_valid_step(
+                let outcome: Option<StepOutcome> = match fmu_instance.check_step(
                     current_communication_point,
                     communication_step_size
                 ) {
-                    let instance: &mut #structure_name = &mut fmu_instance.model;
+                    Ok(()) => {
+                        let instance: &mut #structure_name = &mut fmu_instance.model;
 
-                    // An error from the model and a panic are treated the same way, as a failed
-                    // step. The error message is dropped, as logging is not supported yet.
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        instance.do_step(current_communication_point, communication_step_size).ok()
-                    })).ok().flatten()
-                } else {
-                    None
+                        // An error from the model and a panic are treated the same way, as a
+                        // failed step. The error message is dropped, as logging is not supported
+                        // yet.
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            instance.do_step(current_communication_point, communication_step_size).ok()
+                        })).ok().flatten()
+                    },
+                    Err(reason) => {
+                        fmu_instance.logger.log(
+                            LogCategory::StatusError,
+                            format_args!("{}: {}", #function_name, reason),
+                        );
+
+                        None
+                    },
                 };
 
                 #return_status_tokens
@@ -157,7 +174,7 @@ pub fn impl_status_functions(fmi_version: FmiVersion, structure_name: &syn::Iden
                 #fmu_instance_tokens;
 
                 if value.is_null() {
-                    return FmiStatus::Error;
+                    return fmu_instance.logger.error(format_args!("fmi2GetRealStatus: value is NULL"));
                 }
 
                 if status_kind == fmi2StatusKind::fmi2LastSuccessfulTime as i32 {
@@ -165,7 +182,12 @@ pub fn impl_status_functions(fmi_version: FmiVersion, structure_name: &syn::Iden
 
                     FmiStatus::Ok
                 } else {
-                    FmiStatus::Discard
+                    fmu_instance.logger.discard(format_args!(
+                        "fmi2GetRealStatus: the FMU does not provide status kind {}. Only \
+                        fmi2LastSuccessfulTime ({}) is provided.",
+                        status_kind,
+                        fmi2StatusKind::fmi2LastSuccessfulTime as i32,
+                    ))
                 }
             }
         }
@@ -180,7 +202,7 @@ pub fn impl_status_functions(fmi_version: FmiVersion, structure_name: &syn::Iden
                 #fmu_instance_tokens;
 
                 if value.is_null() {
-                    return FmiStatus::Error;
+                    return fmu_instance.logger.error(format_args!("fmi2GetBooleanStatus: value is NULL"));
                 }
 
                 if status_kind == fmi2StatusKind::fmi2Terminated as i32 {
@@ -188,7 +210,12 @@ pub fn impl_status_functions(fmi_version: FmiVersion, structure_name: &syn::Iden
 
                     FmiStatus::Ok
                 } else {
-                    FmiStatus::Discard
+                    fmu_instance.logger.discard(format_args!(
+                        "fmi2GetBooleanStatus: the FMU does not provide status kind {}. Only \
+                        fmi2Terminated ({}) is provided.",
+                        status_kind,
+                        fmi2StatusKind::fmi2Terminated as i32,
+                    ))
                 }
             }
         }

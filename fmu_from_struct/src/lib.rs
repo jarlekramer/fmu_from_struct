@@ -34,5 +34,5 @@ pub mod prelude {
     pub use super::ExperimentSetup;
     pub use super::InstanceInfo;
     pub use super::FmuInstance;
-    pub use super::{Logger, LogCategory, error_message, panic_message};
+    pub use super::{Logger, LogCategory, error_message, logger_from_instance_ptr, panic_message};
 }

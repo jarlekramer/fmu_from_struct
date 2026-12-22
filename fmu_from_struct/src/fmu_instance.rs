@@ -74,17 +74,27 @@ impl<T> FmuInstance<T> {
     ///
     /// Small differences, within a relative tolerance, are accepted, as the importer may compute
     /// the time in a different way than the FMU.
-    pub fn is_valid_step(&self, current_communication_point: f64, communication_step_size: f64) -> bool {
+    ///
+    /// Returns the reason, as a message for the logger, if the step is not valid.
+    pub fn check_step(&self, current_communication_point: f64, communication_step_size: f64) -> Result<(), String> {
         if self.terminated {
-            return false;
+            return Err(
+                "the model has asked to terminate the simulation, so no more steps can be taken \
+                until the instance is reset".to_string()
+            );
         }
 
         // NaN is checked explicitly, as it fails all comparisons
-        if communication_step_size.is_nan()
-            || communication_step_size <= 0.0
-            || !current_communication_point.is_finite()
-        {
-            return false;
+        if communication_step_size.is_nan() || communication_step_size <= 0.0 {
+            return Err(format!(
+                "the communication step size is {communication_step_size}, but it must be larger than zero"
+            ));
+        }
+
+        if !current_communication_point.is_finite() {
+            return Err(format!(
+                "the current communication point is {current_communication_point}, which is not a finite number"
+            ));
         }
 
         let tolerance = |a: f64, b: f64| {
@@ -94,18 +104,25 @@ impl<T> FmuInstance<T> {
         let start_difference = (current_communication_point - self.current_time).abs();
 
         if start_difference > tolerance(current_communication_point, self.current_time) {
-            return false;
+            return Err(format!(
+                "the step starts at {}, but the current time of the FMU is {}. The first step must \
+                start at the start time, and the other steps at the end of the previous step.",
+                current_communication_point,
+                self.current_time,
+            ));
         }
 
         if let Some(stop_time) = self.context.experiment.stop_time {
             let end_time = current_communication_point + communication_step_size;
 
             if end_time - stop_time > tolerance(end_time, stop_time) {
-                return false;
+                return Err(format!(
+                    "the step ends at {end_time}, which is after the stop time {stop_time}"
+                ));
             }
         }
 
-        true
+        Ok(())
     }
 }
 
@@ -139,9 +156,9 @@ mod tests {
     fn first_step_must_start_at_start_time() {
         let instance = instance_with_experiment(None);
 
-        assert!(instance.is_valid_step(1.0, 0.1));
-        assert!(!instance.is_valid_step(0.0, 0.1));
-        assert!(!instance.is_valid_step(1.1, 0.1));
+        assert!(instance.check_step(1.0, 0.1).is_ok());
+        assert!(instance.check_step(0.0, 0.1).is_err());
+        assert!(instance.check_step(1.1, 0.1).is_err());
     }
 
     #[test]
@@ -151,34 +168,34 @@ mod tests {
         // Sum of step sizes in the FMU vs. n * step size in the importer
         for n in 0..1000 {
             let importer_time = 1.0 + n as f64 * 0.1;
-            assert!(instance.is_valid_step(importer_time, 0.1), "step {}", n);
+            assert!(instance.check_step(importer_time, 0.1).is_ok(), "step {}", n);
             instance.current_time += 0.1;
         }
 
-        assert!(!instance.is_valid_step(instance.current_time + 0.1, 0.1));
-        assert!(!instance.is_valid_step(instance.current_time - 0.1, 0.1));
+        assert!(instance.check_step(instance.current_time + 0.1, 0.1).is_err());
+        assert!(instance.check_step(instance.current_time - 0.1, 0.1).is_err());
     }
 
     #[test]
     fn step_size_must_be_positive() {
         let instance = instance_with_experiment(None);
 
-        assert!(!instance.is_valid_step(1.0, 0.0));
-        assert!(!instance.is_valid_step(1.0, -0.1));
-        assert!(!instance.is_valid_step(1.0, f64::NAN));
-        assert!(!instance.is_valid_step(f64::NAN, 0.1));
+        assert!(instance.check_step(1.0, 0.0).is_err());
+        assert!(instance.check_step(1.0, -0.1).is_err());
+        assert!(instance.check_step(1.0, f64::NAN).is_err());
+        assert!(instance.check_step(f64::NAN, 0.1).is_err());
     }
 
     #[test]
     fn steps_can_not_go_past_stop_time() {
         let mut instance = instance_with_experiment(Some(2.0));
 
-        assert!(instance.is_valid_step(1.0, 1.0));
-        assert!(!instance.is_valid_step(1.0, 1.1));
+        assert!(instance.check_step(1.0, 1.0).is_ok());
+        assert!(instance.check_step(1.0, 1.1).is_err());
 
         // Ending exactly at the stop time, with floating point errors, is accepted
         instance.current_time = 1.9000000000000001;
-        assert!(instance.is_valid_step(instance.current_time, 0.1));
+        assert!(instance.check_step(instance.current_time, 0.1).is_ok());
     }
 
     #[test]
@@ -186,7 +203,7 @@ mod tests {
         let mut instance = instance_with_experiment(None);
         instance.terminated = true;
 
-        assert!(!instance.is_valid_step(1.0, 0.1));
+        assert!(instance.check_step(1.0, 0.1).is_err());
     }
 
     #[test]

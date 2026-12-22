@@ -9,6 +9,10 @@ use std::path::Path;
 use std::ptr;
 
 use fmu_from_struct::prelude::*;
+use fmu_from_struct::unimplemented_functions::fmi3::{
+    fmi3EnterConfigurationMode, fmi3EnterEventMode, fmi3InstantiateModelExchange,
+    fmi3InstantiateScheduledExecution, fmi3Terminate,
+};
 use fmu_from_struct_test_fmi3::*;
 
 use helpers::c_string;
@@ -81,29 +85,34 @@ struct StepResult {
 }
 
 /// An instance of the test model, freed when dropped
-/// Has a log if created with `with_log`, which is dropped after the instance is freed.
-struct Instance(*mut c_void, Option<Box<helpers::Log>>);
+/// It has a logger that records the messages in the log, which is dropped after the instance is
+/// freed.
+struct Instance(*mut c_void, Box<helpers::Log>);
 
 impl Instance {
+    /// Creates an instance with logging on, so that the tests can check the messages
     fn new() -> Self {
-        let instance = instantiate_raw(Some(&instantiation_token()), false, false);
-        assert!(!instance.is_null());
-
-        Self(instance, None)
+        Self::with_log(true)
     }
 
-    /// Creates an instance with a logger that records the messages
+    /// Creates an instance with logging on or off
     fn with_log(logging_on: bool) -> Self {
         let log = Box::<helpers::Log>::default();
 
         let instance = instantiate_with_log(Some(&instantiation_token()), false, false, Some(&log), logging_on);
         assert!(!instance.is_null());
 
-        Self(instance, Some(log))
+        Self(instance, log)
     }
 
     fn log(&self) -> &helpers::Log {
-        self.1.as_deref().expect("instance created without a log")
+        &self.1
+    }
+
+    /// Checks that exactly one message has been logged since the last check, with the given
+    /// status, the category for the status, and the message. Clears the log.
+    fn assert_logged(&self, status: FmiStatus, message: &str) {
+        helpers::assert_logged(self.log(), status, message);
     }
 
     fn set_debug_logging(&self, logging_on: bool, categories: &[&str]) -> FmiStatus {
@@ -457,13 +466,28 @@ fn n_values_must_match_n_value_references() {
         unsafe { fmi3GetFloat64(instance.0, value_references.as_ptr(), 2, values.as_mut_ptr(), 1) },
         FmiStatus::Error
     );
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3GetFloat64: nValues is 1, but nValueReferences is 2. They must be equal, as all \
+        variables are scalars.",
+    );
     assert_eq!(
         unsafe { fmi3SetFloat64(instance.0, value_references.as_ptr(), 2, values.as_ptr(), 1) },
         FmiStatus::Error
     );
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3SetFloat64: nValues is 1, but nValueReferences is 2. They must be equal, as all \
+        variables are scalars.",
+    );
     assert_eq!(
         unsafe { fmi3GetFloat64(instance.0, value_references.as_ptr(), 1, values.as_mut_ptr(), 2) },
         FmiStatus::Error
+    );
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3GetFloat64: nValues is 2, but nValueReferences is 1. They must be equal, as all \
+        variables are scalars.",
     );
 }
 
@@ -474,8 +498,57 @@ fn unknown_value_reference_gives_error() {
 
     // Value reference of a variable with another type
     assert_eq!(unsafe { fmi3GetFloat64(instance.0, &vr("steps"), 1, &mut value, 1) }, FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        &format!("fmi3GetFloat64: {} is not the value reference of a Float64 variable", vr("steps")),
+    );
+
     assert_eq!(unsafe { fmi3GetFloat64(instance.0, &1000, 1, &mut value, 1) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi3GetFloat64: 1000 is not the value reference of a Float64 variable");
+
     assert_eq!(unsafe { fmi3SetFloat64(instance.0, &1000, 1, &value, 1) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi3SetFloat64: 1000 is not the value reference of a Float64 variable");
+}
+
+#[test]
+fn types_without_variables_give_error() {
+    let instance = Instance::new();
+    let mut value = 0.0_f32;
+
+    assert_eq!(unsafe { fmi3GetFloat32(instance.0, &1, 1, &mut value, 1) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi3GetFloat32: the FMU has no Float32 variables");
+
+    assert_eq!(unsafe { fmi3SetUInt8(instance.0, &1, 1, &0, 1) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi3SetUInt8: the FMU has no UInt8 variables");
+
+    // Nothing to log to for a NULL instance
+    assert_eq!(unsafe { fmi3GetFloat32(ptr::null_mut(), &1, 1, &mut value, 1) }, FmiStatus::Error);
+}
+
+#[test]
+fn null_string_value_gives_error() {
+    let instance = Instance::new();
+    let value: *const c_char = ptr::null();
+
+    assert_eq!(unsafe { fmi3SetString(instance.0, &vr("label"), 1, &value, 1) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi3SetString: the value for label is NULL");
+}
+
+#[test]
+fn string_with_nul_character_gives_error() {
+    let instance = Instance::new();
+
+    // A C string can not contain NUL characters, so the value is set directly in the model
+    let fmu_instance = unsafe { &mut *instance.0.cast::<FmuInstance<TestModel>>() };
+    fmu_instance.model.label = "a\0b".to_string();
+
+    let mut value: *const c_char = ptr::null();
+
+    assert_eq!(unsafe { fmi3GetString(instance.0, &vr("label"), 1, &mut value, 1) }, FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3GetString: the value of label contains a NUL character, which can not be passed as a C string",
+    );
 }
 
 #[test]
@@ -483,12 +556,19 @@ fn null_arrays_give_error_unless_empty() {
     let instance = Instance::new();
     let mut value = 0.0;
 
+    let get_message = "fmi3GetFloat64: the array of value references or the array of values is NULL, \
+        but nValueReferences is 1";
+
     assert_eq!(unsafe { fmi3GetFloat64(instance.0, ptr::null(), 1, &mut value, 1) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, get_message);
     assert_eq!(unsafe { fmi3GetFloat64(instance.0, &vr("gain"), 1, ptr::null_mut(), 1) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, get_message);
     assert_eq!(unsafe { fmi3SetFloat64(instance.0, ptr::null(), 1, &value, 1) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, &get_message.replace("fmi3GetFloat64", "fmi3SetFloat64"));
 
     assert_eq!(unsafe { fmi3GetFloat64(instance.0, ptr::null(), 0, ptr::null_mut(), 0) }, FmiStatus::Ok);
     assert_eq!(unsafe { fmi3SetFloat64(instance.0, ptr::null(), 0, ptr::null(), 0) }, FmiStatus::Ok);
+    assert!(instance.log().records().is_empty());
 }
 
 // ------------------------------- Time variable ---------------------------------------------------
@@ -512,6 +592,7 @@ fn time_variable_can_not_be_set() {
     let instance = Instance::new();
 
     assert_eq!(unsafe { fmi3SetFloat64(instance.0, &vr("time"), 1, &5.0, 1) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi3SetFloat64: the independent variable time can not be set");
     assert_eq!(instance.time(), 0.0);
 }
 
@@ -586,6 +667,9 @@ fn successful_steps() {
 
     assert_eq!(instance.get_int32("steps"), 10);
     assert_eq!(instance.get_float64("output"), 6.0);
+
+    // Nothing is logged when everything is OK
+    assert!(instance.log().records().is_empty());
 }
 
 #[test]
@@ -608,6 +692,11 @@ fn null_output_arguments_give_error() {
             unsafe { fmi3DoStep(instance.0, 0.0, 0.1, true, event, terminate, early_return, last_time) },
             FmiStatus::Error
         );
+        instance.assert_logged(
+            FmiStatus::Error,
+            "fmi3DoStep: one or more of the output arguments (eventHandlingNeeded, terminateSimulation, \
+            earlyReturn and lastSuccessfulTime) are NULL",
+        );
     }
 
     assert_eq!(instance.get_int32("steps"), 0, "the model must not be called");
@@ -619,6 +708,11 @@ fn first_step_must_start_at_start_time() {
     assert_eq!(instance.initialize(1.0, None, None), FmiStatus::Ok);
 
     assert_eq!(instance.do_step(0.0, 0.1), failed_step(1.0, false));
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3DoStep: the step starts at 0, but the current time of the FMU is 1. The first step must \
+        start at the start time, and the other steps at the end of the previous step.",
+    );
     assert_eq!(instance.get_int32("steps"), 0, "the model must not be called");
 }
 
@@ -639,8 +733,20 @@ fn step_size_must_be_positive() {
     assert_eq!(instance.initialize(0.0, None, None), FmiStatus::Ok);
 
     assert_eq!(instance.do_step(0.0, 0.0), failed_step(0.0, false));
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3DoStep: the communication step size is 0, but it must be larger than zero",
+    );
     assert_eq!(instance.do_step(0.0, -0.1), failed_step(0.0, false));
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3DoStep: the communication step size is -0.1, but it must be larger than zero",
+    );
     assert_eq!(instance.do_step(0.0, f64::NAN), failed_step(0.0, false));
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3DoStep: the communication step size is NaN, but it must be larger than zero",
+    );
     assert_eq!(instance.get_int32("steps"), 0);
 }
 
@@ -650,6 +756,7 @@ fn steps_can_not_go_past_stop_time() {
     assert_eq!(instance.initialize(0.0, Some(1.0), None), FmiStatus::Ok);
 
     assert_eq!(instance.do_step(0.0, 1.5), failed_step(0.0, false));
+    instance.assert_logged(FmiStatus::Error, "fmi3DoStep: the step ends at 1.5, which is after the stop time 1");
     assert_eq!(instance.do_step(0.0, 1.0), ok_step(1.0), "ending exactly at the stop time");
     assert_eq!(instance.do_step(1.0, 0.1), failed_step(1.0, false));
     assert_eq!(instance.get_int32("steps"), 1);
@@ -671,6 +778,11 @@ fn terminate_request() {
 
     // No more steps
     assert_eq!(instance.do_step(1.0, 0.5), failed_step(1.0, true));
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3DoStep: the model has asked to terminate the simulation, so no more steps can be taken \
+        until the instance is reset",
+    );
     assert_eq!(instance.get_int32("steps"), 2);
 }
 
@@ -694,6 +806,65 @@ fn panic_in_do_step_gives_error() {
     assert_eq!(instance.initialize(0.0, None, None), FmiStatus::Ok);
 
     assert_eq!(instance.do_step(0.0, 0.5), failed_step(0.0, false));
+}
+
+// ------------------------------- Unimplemented functions -----------------------------------------
+
+#[test]
+fn unimplemented_functions_log_the_reason() {
+    let instance = Instance::new();
+
+    assert_eq!(unsafe { fmi3EnterEventMode(instance.0) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi3EnterEventMode is not supported by fmu_from_struct");
+
+    assert_eq!(unsafe { fmi3EnterConfigurationMode(instance.0) }, FmiStatus::Error);
+    instance.assert_logged(FmiStatus::Error, "fmi3EnterConfigurationMode is not supported by fmu_from_struct");
+
+    // Terminate is accepted, and returns OK without a message
+    assert_eq!(fmi3Terminate(instance.0), FmiStatus::Ok);
+    assert!(instance.log().records().is_empty());
+
+    // Nothing to log to for a NULL instance
+    assert_eq!(unsafe { fmi3EnterEventMode(ptr::null_mut()) }, FmiStatus::Error);
+}
+
+#[test]
+fn other_interface_types_log_the_reason() {
+    let log = helpers::Log::default();
+    let name = c_string("test");
+    let token = c_string(&instantiation_token());
+
+    let instance = fmi3InstantiateModelExchange(
+        name.as_ptr(), token.as_ptr(), ptr::null(), false, true,
+        log.environment(), Some(helpers::Log::fmi3_callback()),
+    );
+    assert!(instance.is_null());
+    helpers::assert_logged(
+        &log,
+        FmiStatus::Error,
+        "fmi3InstantiateModelExchange: model exchange is not supported by fmu_from_struct, only \
+        co-simulation",
+    );
+
+    let instance = fmi3InstantiateScheduledExecution(
+        name.as_ptr(), token.as_ptr(), ptr::null(), false, true,
+        log.environment(), Some(helpers::Log::fmi3_callback()), None, None, None,
+    );
+    assert!(instance.is_null());
+    helpers::assert_logged(
+        &log,
+        FmiStatus::Error,
+        "fmi3InstantiateScheduledExecution: scheduled execution is not supported by fmu_from_struct, \
+        only co-simulation",
+    );
+
+    // Nothing is logged with logging off
+    let instance = fmi3InstantiateModelExchange(
+        name.as_ptr(), token.as_ptr(), ptr::null(), false, false,
+        log.environment(), Some(helpers::Log::fmi3_callback()),
+    );
+    assert!(instance.is_null());
+    assert!(log.records().is_empty());
 }
 
 // ------------------------------- Reset -----------------------------------------------------------
@@ -723,6 +894,25 @@ fn reset_forgets_the_simulation_run() {
     // The instance information belongs to the instance, and is passed to the model again
     assert_eq!(instance.get_string("instance_name"), "test");
     assert_resource_path(&instance.get_string("resource_path"));
+}
+
+#[test]
+fn panic_in_default_during_reset_is_logged() {
+    let instance = Instance::new();
+    instance.set_float64("gain", -1.5);
+
+    set_panic_on_default(true);
+    let status = instance.reset();
+    set_panic_on_default(false);
+
+    assert_eq!(status, FmiStatus::Error);
+    instance.assert_logged(
+        FmiStatus::Error,
+        "fmi3Reset: creating the model with Default panicked: Default panicked (expected by the test)",
+    );
+
+    // The old model is kept
+    assert_eq!(instance.get_float64("gain"), -1.5);
 }
 
 // ------------------------------- NULL instance ---------------------------------------------------
