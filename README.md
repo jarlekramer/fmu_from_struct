@@ -98,9 +98,12 @@ This gives `target/fmu/release/GainAdder.fmu`. All arguments except the ones bel
 A plain `cargo build` can not produce the FMU on its own, as cargo has no way to run code after a build is finished.
 
 ## Getting Started
-Check the [examples](https://github.com/jarlekramer/fmu_from_struct/tree/main/examples) folder for more complete code examples on how to use this macro. In particular, there is an example called "spring" which attempts to show the most important ways to use this macro with a simple spring model, including how to use `exit_initialization_mode`, how to select the FMI version with cargo features, and how to run the FMU from Python with [FMPy](https://github.com/CATIA-Systems/FMPy).
+The [examples](https://github.com/jarlekramer/fmu_from_struct/tree/main/examples) folder contains more complete examples of how to use this macro. Each example has a Python script that runs the FMU with [FMPy](https://github.com/CATIA-Systems/FMPy). The examples are:
 
-Another example, from an external github page, is the implementation of the [stormbird lifting line FMU](https://github.com/NTNU-IMT/stormbird/tree/main/interfaces/fmus/stormbird_lifting_line). This example is more complex than the basic spring example, but the same basic steps and architecture are used.
+- [spring](https://github.com/jarlekramer/fmu_from_struct/tree/main/examples/spring): a simple spring model, and the best place to start. It shows the most important ways to use the macro, including how to use `exit_initialization_mode` and how to select the FMI version with cargo features.
+- [tabulated_value](https://github.com/jarlekramer/fmu_from_struct/tree/main/examples/tabulated_value): outputs a value interpolated from a table in a CSV file. It shows how to use a file that is packaged in the `resources` folder of the FMU, through the resource path given to `exit_initialization_mode`, and how to return errors from `exit_initialization_mode`, e.g., if the file is missing.
+
+For a larger, real-world example, see the [stormbird lifting line FMU](https://github.com/NTNU-IMT/stormbird/tree/main/interfaces/fmus/stormbird_lifting_line) in an external repository. It is more complex than the examples above, but uses the same basic steps and architecture.
 
 ## Supported FMI Features
 The table below lists the main features of the FMI standard, whether they exist in FMI 2.0 and FMI 3.0, and whether `fmu_from_struct` supports them. Features that exist in both versions are given a common name, with the version-specific names in the FMI columns.

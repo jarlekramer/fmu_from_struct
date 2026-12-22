@@ -25,6 +25,7 @@
 - FMI 3: the independent variable `time` (value reference 0), which was already in the model description, can now be read with `fmi3GetFloat64`. Its value is the current time of the FMU. Setting it gives `Error`, as the standard requires.
 - FMI 2: `fmi2GetRealStatus` with `fmi2LastSuccessfulTime` and `fmi2GetBooleanStatus` with `fmi2Terminated` are implemented. They are needed by importers when an FMU asks to terminate the simulation.
 - `FmiStatus` now derives `Debug`, `Clone`, `Copy`, `PartialEq` and `Eq`.
+- New example, `examples/tabulated_value`, which reads a table from a CSV file in the `resources` folder of the FMU, and outputs a value interpolated from the table. It shows how to use the resource path in `exit_initialization_mode`, and how to report errors from it.
 - New test crates in `test_fmus`, which test the generated FMI 2 and FMI 3 functions by calling them directly, the same way an importer would. They include the regression test suggested in the GitHub issue about the `fmi3DoStep` outputs.
 
 ### Bug fixes

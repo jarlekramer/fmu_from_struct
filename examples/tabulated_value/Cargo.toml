@@ -1,0 +1,17 @@
+[package]
+name = "tabulated_value"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fmu_from_struct = { path = "../../fmu_from_struct" }
+csv = "1.3"
+serde = { version = "1.0", features = ["derive"] }
+
+[features]
+default = ["fmi2"]  # Default to FMI version 2
+fmi2 = []
+fmi3 = []
