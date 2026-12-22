@@ -77,18 +77,35 @@ FMI 2. The automated tests are still to be written (see "Tests").
 
 ### Step 2: Check the inputs
 
-- [ ] `fmi2Instantiate`: return NULL if `fmuType` is not `fmi2CoSimulation`.
-- [ ] `fmi2Instantiate` / `fmi3InstantiateCoSimulation`: return NULL if the `fmuGUID` /
-  `instantiationToken` does not match the one in the model description. The id is currently only
-  inserted into the XML string in `generate_model_description`, so it must also be returned from
-  there and put in the generated code as a constant. NULL is accepted, as some importers may pass
-  it. To decide: also accept a mismatch with a warning instead (not possible without logging)?
-- [ ] `fmi3InstantiateCoSimulation`: return NULL if `eventModeUsed` is `true`, as the model
-  description does not declare `hasEventMode`. `earlyReturnAllowed` can still be ignored, as the
-  FMU never returns early.
-- [ ] FMI 3 getters and setters: return `Error` if `nValues < nValueReferences`. All variables are
-  scalars, so they should be equal. Today, a too small `nValues` means writing past the end of the
-  importer's buffer.
+Status: done. Verified manually with ctypes scripts for both FMI versions, and by simulating the
+spring example (FMI 2 and FMI 3) with FMPy's `simulate_fmu` and `validate_fmu`.
+
+- [x] `fmi2Instantiate`: return NULL if `fmuType` is not `fmi2CoSimulation`. The argument is now
+  taken as an `i32`, as an invalid value from the importer would be undefined behaviour for a Rust
+  enum.
+- [x] `fmi2Instantiate` / `fmi3InstantiateCoSimulation`: return NULL if the `fmuGUID` /
+  `instantiationToken` does not match the one in the model description. `generate_model_description`
+  now returns the id together with the XML, and the id is inserted in the generated code.
+  - Decided from the standard: NULL is also rejected. FMI 2.0.5 (section 2.1.5): the guid "must be
+    identical to the one stored inside the fmi2Instantiate function" and "This argument cannot be
+    null". FMI 3.0.2 (sections 2.3.1 and 2.4.1): the token "may be used by the FMU to check that the
+    XML file is compatible", and "must not be a NULL pointer".
+- [x] `fmi3InstantiateCoSimulation`: return NULL if `eventModeUsed` is `true`. FMI 3.0.2 (section
+  2.3.1): "The flag may only be fmi3True, if hasEventMode = true, otherwise the FMU must raise an
+  error." `earlyReturnAllowed` is still ignored, as the FMU never returns early.
+- [x] FMI 3 getters and setters: return `Error` if `nValues != nValueReferences`. FMI 3.0.2
+  (section 2.2.7.2): `nValues` "is only equal to nValueReferences if all valueReferences point to
+  scalar variables" and "is added to enable memory safety and other sanity checks".
+- [x] Added (not in the original plan): all getters and setters return `Error` if the value
+  reference array or the value array is NULL while `nValueReferences > 0`.
+
+Notes for later:
+- The standard also says that `instanceName` must not be NULL or empty, which is not checked. An
+  empty name is currently accepted, which seems harmless.
+- The standard says that the FMU should call the logger with the reason when instantiation fails.
+  This is not possible until logging is supported.
+- Getters and setters for a type with no variables always return `Error`, also for
+  `nValueReferences = 0`. Could return `Ok` for empty calls instead.
 
 ### Step 3: Experiment setup and time
 

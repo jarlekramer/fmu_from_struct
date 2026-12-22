@@ -3,12 +3,19 @@
 ## 0.4.0 - Unreleased
 
 ### Breaking changes
+- `fmi2Instantiate` and `fmi3InstantiateCoSimulation` now check their arguments, as the FMI standard requires, and return NULL (instantiation failed) if:
+  - the `fmuGUID` (FMI 2) or `instantiationToken` (FMI 3) is NULL or does not match the one in the model description. This means that the model description and the library do not belong together. FMUs packaged with `cargo-fmu-from-struct` always contain matching ones.
+  - FMI 2: `fmuType` is not `fmi2CoSimulation`, as model exchange is not supported.
+  - FMI 3: `eventModeUsed` is true, as event mode is not supported.
 
 ### New features
 
 ### Bug fixes
 - FMI 3: `fmi3DoStep` returned `Ok` without writing its output arguments (`eventHandlingNeeded`, `terminateSimulation`, `earlyReturn` and `lastSuccessfulTime`), so importers that do not initialize them could read uninitialized memory. The outputs are now always written: the flags are `false` (events, termination and early return are not supported yet), and `lastSuccessfulTime` is the end of the step, or the start of the step if it failed. NULL output pointers give `Error`.
 - A NULL instance pointer gave undefined behaviour in all generated functions except `Reset` and `FreeInstance`. These functions (`DoStep`, `EnterInitializationMode`, `ExitInitializationMode` and all getters and setters) now return `Error` instead.
+- FMI 3: the `nValues` argument of the getters and setters was ignored, so a too small value array from the importer was written or read past its end. They now return `Error` if `nValues` is not equal to `nValueReferences` (all variables are scalars).
+- The getters and setters return `Error` if the value reference array or the value array is NULL, unless `nValueReferences` is 0.
+- FMI 2: `fmi2Instantiate` took `fmuType` as a Rust enum, so an invalid value from the importer was undefined behaviour. It is now taken as an integer.
 
 ## 0.3.0 - 2026.11.01
 

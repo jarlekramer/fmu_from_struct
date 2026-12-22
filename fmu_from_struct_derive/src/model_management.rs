@@ -42,13 +42,15 @@ pub fn impl_init_functions(
     fmi_version: FmiVersion, 
     model_name: &syn::Ident, 
     fmu_info_field_name: Option<syn::Ident>,
-    fields: &[FieldInformation]
+    fields: &[FieldInformation],
+    model_description_id: &str,
 ) -> TokenStream2 {
     let instantiate_tokens = impl_instantiate(
         fmi_version, 
         model_name, 
         fmu_info_field_name.clone(),
-        fields
+        fields,
+        model_description_id
     );
     let enter_tokens = impl_enter_initialization_mode(fmi_version);
     let exit_tokens = impl_exit_initialization_mode(fmi_version, model_name);
@@ -63,11 +65,15 @@ pub fn impl_init_functions(
 }
 
 /// First initialization the model, before the parameters are read from the model description.
+///
+/// Returns NULL, which means that the instantiation failed, if the arguments ask for something
+/// that the FMU can not provide, or if the id does not match the one in the model description.
 fn impl_instantiate(
     fmi_version: FmiVersion, 
     structure_name: &syn::Ident, 
     fmu_info_field_name: Option<syn::Ident>,
-    fields: &[FieldInformation]
+    fields: &[FieldInformation],
+    model_description_id: &str,
 ) -> TokenStream2 {
     let function_signature = match fmi_version {
         FmiVersion::Fmi2 => quote! { 
@@ -75,8 +81,10 @@ fn impl_instantiate(
             #[allow(non_snake_case)]
             pub extern "C" fn fmi2Instantiate(
                 instance_name: *const ffi::c_char,
-                _fmu_type: fmi2Type,
-                _fmu_guid: *const ffi::c_char,
+                // fmi2Type, taken as an integer, as an invalid value from the importer would be
+                // undefined behaviour for a Rust enum
+                fmu_type: i32,
+                fmu_guid: *const ffi::c_char,
                 resource_path: *const ffi::c_char,
                 _functions: *const fmi2CallbackFunctions,
                 _visible: i32,
@@ -88,11 +96,11 @@ fn impl_instantiate(
             #[allow(non_snake_case)]
             pub extern "C" fn fmi3InstantiateCoSimulation(
                 instance_name: *const ffi::c_char,
-                _instantiation_token: *const ffi::c_char,
+                instantiation_token: *const ffi::c_char,
                 resource_path: *const ffi::c_char,
                 _visible: bool,
                 _logging_on: bool,
-                _event_mode_used: bool,
+                event_mode_used: bool,
                 _early_return_allowed: bool,
                 _required_intermediate_variables: *const u32,
                 _n_required_intermediate_variables: usize,
@@ -100,6 +108,38 @@ fn impl_instantiate(
                 _log_message: Option<fmi3LogMessageCallback>,
                 _intermediate_update: Option<fmi3IntermediateUpdateCallback>,
             ) -> *mut ffi::c_void 
+        },
+    };
+
+    // Checks of the arguments, which give NULL if they fail:
+    // - The guid / instantiation token must be the same as in the model description, as otherwise
+    //   the model description and the library do not belong together. The standard does not allow
+    //   NULL.
+    // - FMI 2: only co-simulation is supported.
+    // - FMI 3: event mode is not supported (hasEventMode is not set in the model description), and
+    //   the standard says that the FMU must raise an error if the importer asks for it.
+    let check_arguments_tokens = match fmi_version {
+        FmiVersion::Fmi2 => quote! {
+            if fmu_type != fmi2Type::fmi2CoSimulation as i32 {
+                return ptr::null_mut();
+            }
+
+            if fmu_guid.is_null() ||
+                ffi::CStr::from_ptr(fmu_guid).to_bytes() != #model_description_id.as_bytes()
+            {
+                return ptr::null_mut();
+            }
+        },
+        FmiVersion::Fmi3 => quote! {
+            if event_mode_used {
+                return ptr::null_mut();
+            }
+
+            if instantiation_token.is_null() ||
+                ffi::CStr::from_ptr(instantiation_token).to_bytes() != #model_description_id.as_bytes()
+            {
+                return ptr::null_mut();
+            }
         },
     };
 
@@ -154,6 +194,8 @@ fn impl_instantiate(
     quote! {
         #function_signature {
             unsafe {
+                #check_arguments_tokens
+
                 let instance_name: String = if instance_name.is_null() {
                     String::new()
                 } else {

@@ -135,12 +135,37 @@ fn function_signature(
                 value_references: *const u32,
                 n_value_references: usize,
                 values: #c_field_tokens,
-                _n_values: usize,
+                n_values: usize,
             ) -> FmiStatus
         },
     }
 }
 
+
+/// Generates code that checks the array arguments of the getter and setter functions, and returns
+/// `FmiStatus::Error` if they are invalid:
+/// - The arrays can not be NULL, unless they are empty.
+/// - FMI 3: `nValues` must be equal to `nValueReferences`, as all variables are scalars. The
+///   standard adds `nValues` to make this check possible, and a too small value would otherwise
+///   lead to writing or reading past the end of the importer's array.
+fn check_array_arguments(fmi_version: FmiVersion) -> TokenStream2 {
+    let n_values_check = match fmi_version {
+        FmiVersion::Fmi2 => quote! {},
+        FmiVersion::Fmi3 => quote! {
+            if n_values != n_value_references {
+                return FmiStatus::Error;
+            }
+        },
+    };
+
+    quote! {
+        #n_values_check
+
+        if n_value_references > 0 && (value_references.is_null() || values.is_null()) {
+            return FmiStatus::Error;
+        }
+    }
+}
 
 /// Implements the getter function for a specific field type
 /// 
@@ -160,6 +185,8 @@ fn impl_get_function(
     let filtered_fields = FieldInformation::filter_on_type(all_fields, field_type);
 
     let instance_tokens = get_instance(name);
+
+    let check_array_tokens = check_array_arguments(fmi_version);
 
     if filtered_fields.is_empty() {
         quote! {
@@ -217,6 +244,8 @@ fn impl_get_function(
                 unsafe {
                     #instance_tokens;
 
+                    #check_array_tokens
+
                     #clear_string_buffer
 
                     for i in 0..n_value_references {
@@ -260,6 +289,8 @@ fn impl_set_function(
 
     let instance_tokens = get_instance(name);
 
+    let check_array_tokens = check_array_arguments(fmi_version);
+
     if filtered_fields.is_empty() {
         quote! {
             #function_signature {
@@ -302,6 +333,8 @@ fn impl_set_function(
             #function_signature {
                 unsafe {
                     #instance_tokens;
+
+                    #check_array_tokens
 
                     for i in 0..n_value_references {
                         let input_value_reference = *value_references.offset(i as isize) as usize;

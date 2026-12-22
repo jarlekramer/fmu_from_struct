@@ -42,7 +42,7 @@ pub fn fmu_from_struct_derive(input: TokenStream) -> TokenStream {
         &fields
     );
 
-    let _write_res = model_description::write_model_description(&model_description);
+    let _write_res = model_description::write_model_description(&model_description.xml);
 
     // Generate the code for the functional mockup interface
     let version_tokens = fmi_version.impl_fmi_version();
@@ -51,7 +51,8 @@ pub fn fmu_from_struct_derive(input: TokenStream) -> TokenStream {
         fmi_version, 
         name, 
         fmu_info_field_name,
-        &fields
+        &fields,
+        &model_description.id
     );
     
     let get_tokens     = get_and_set::impl_get_functions(fmi_version, name, &fields);
@@ -60,7 +61,7 @@ pub fn fmu_from_struct_derive(input: TokenStream) -> TokenStream {
     let state_tokens   = state_management::impl_state_managment(fmi_version, name);
     let free_tokens    = model_management::impl_free_instance(fmi_version, name);
     let embedded_model_description_tokens = model_description::impl_embedded_model_description(
-        &model_description
+        &model_description.xml
     );
 
     quote! {

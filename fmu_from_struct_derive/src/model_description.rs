@@ -79,12 +79,20 @@ pub fn impl_embedded_model_description(model_description: &str) -> TokenStream2 
     }
 }
 
+/// The generated model description, together with the id used as `guid` (FMI 2) /
+/// `instantiationToken` (FMI 3). The id is needed separately, as the generated `Instantiate`
+/// function checks that the importer passes the same id.
+pub struct ModelDescription {
+    pub xml: String,
+    pub id: String,
+}
+
 /// Generates a fmi model description based on the variables in the struct.
 pub fn generate_model_description(
     fmi_version: FmiVersion,
     name: &str,
     fields: &Vec<FieldInformation>
-) -> String {
+) -> ModelDescription {
     let mut xml = String::new();
 
     let id_string = match fmi_version {
@@ -182,9 +190,12 @@ pub fn generate_model_description(
     // The id is computed from the content of the model description, so that it only changes when
     // the model changes. This makes it possible to compare model descriptions from different
     // builds, e.g., for different platforms, and to check that they belong to the same model.
-    let id = Uuid::new_v5(&ID_NAMESPACE, xml.as_bytes());
+    let id = Uuid::new_v5(&ID_NAMESPACE, xml.as_bytes()).to_string();
 
-    xml.replace(ID_PLACEHOLDER, &id.to_string())
+    ModelDescription {
+        xml: xml.replace(ID_PLACEHOLDER, &id),
+        id,
+    }
 }
 
 /// Placeholder for the guid / instantiationToken, replaced when the rest of the model description
@@ -228,21 +239,23 @@ mod tests {
             field("position", "f64", Causality::Output, 2),
         ];
 
-        let first = generate_model_description(FmiVersion::Fmi2, "Spring", &fields);
-        let second = generate_model_description(FmiVersion::Fmi2, "Spring", &fields);
+        let first_description = generate_model_description(FmiVersion::Fmi2, "Spring", &fields);
+        let first = first_description.xml;
+        let second = generate_model_description(FmiVersion::Fmi2, "Spring", &fields).xml;
 
         // Same model gives the same model description, including the id
         assert_eq!(first, second);
         assert!(!first.contains(ID_PLACEHOLDER));
         assert!(Uuid::parse_str(&id(&first)).is_ok());
+        assert_eq!(id(&first), first_description.id);
 
         // A different model gives a different id
         let mut changed_fields = fields.clone();
         changed_fields[1].causality = Causality::Input;
-        let changed = generate_model_description(FmiVersion::Fmi2, "Spring", &changed_fields);
+        let changed = generate_model_description(FmiVersion::Fmi2, "Spring", &changed_fields).xml;
         assert_ne!(id(&first), id(&changed));
 
-        let fmi3 = generate_model_description(FmiVersion::Fmi3, "Spring", &fields);
+        let fmi3 = generate_model_description(FmiVersion::Fmi3, "Spring", &fields).xml;
         assert_ne!(id(&first), id(&fmi3));
     }
 }
