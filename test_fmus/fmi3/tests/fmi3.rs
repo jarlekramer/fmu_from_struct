@@ -5,12 +5,22 @@
 mod helpers;
 
 use std::ffi::{c_char, c_void, CStr};
+use std::path::Path;
 use std::ptr;
 
 use fmu_from_struct::prelude::*;
 use fmu_from_struct_test_fmi3::*;
 
 use helpers::c_string;
+
+/// The resource path given at instantiation. FMI 3 gives it as a plain path
+const RESOURCE_PATH: &str = "C:/temp/my fmu/resources";
+
+/// Checks that the resource path seen by the model is the expected path. Compared as paths, so
+/// that the separators do not matter (backslashes are used on Windows).
+fn assert_resource_path(resource_path: &str) {
+    assert_eq!(Path::new(resource_path), Path::new("C:/temp/my fmu/resources"));
+}
 
 fn model_description() -> &'static str {
     helpers::model_description(&FMU_FROM_STRUCT_EMBEDDED_MODEL_DESCRIPTION)
@@ -29,7 +39,7 @@ fn instantiation_token() -> String {
 fn instantiate_raw(token: Option<&str>, event_mode_used: bool, early_return_allowed: bool) -> *mut c_void {
     let name = c_string("test");
     let token = token.map(c_string);
-    let resource_path = c_string("C:/temp/resources");
+    let resource_path = c_string(RESOURCE_PATH);
 
     unsafe {
         fmi3InstantiateCoSimulation(
@@ -367,6 +377,16 @@ fn undefined_stop_time_and_tolerance() {
 }
 
 #[test]
+fn instance_info_is_passed_to_the_model() {
+    let instance = Instance::new();
+
+    assert_eq!(instance.initialize(0.0, None, None), FmiStatus::Ok);
+
+    assert_eq!(instance.get_string("instance_name"), "test");
+    assert_resource_path(&instance.get_string("resource_path"));
+}
+
+#[test]
 fn error_from_exit_initialization_mode() {
     let instance = Instance::new();
     instance.set_boolean("fail_initialization", true);
@@ -532,6 +552,10 @@ fn reset_forgets_the_simulation_run() {
     // A new run without a stop time can go past the old stop time
     assert_eq!(instance.initialize(0.0, None, None), FmiStatus::Ok);
     assert_eq!(instance.do_step(0.0, 5.0), ok_step(5.0));
+
+    // The instance information belongs to the instance, and is passed to the model again
+    assert_eq!(instance.get_string("instance_name"), "test");
+    assert_resource_path(&instance.get_string("resource_path"));
 }
 
 // ------------------------------- NULL instance ---------------------------------------------------

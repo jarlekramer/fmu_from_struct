@@ -59,13 +59,6 @@ pub struct Spring {
     pub velocity: f64,
     pub acceleration: f64,
 
-    /// Optional field to store the fmu info. This field is not necessary to add, and not used in
-    /// this case. The macro will populate the struct fields automatically with information about
-    /// the FMU that is generated during run time (e.g., resource path, name, etc.). This can be
-    /// useful for debugging and logging purposes, and if some parameters would like to use the
-    /// resource path for some reason (e.g., load files using relative paths to the FMU location).
-    pub fmu_info: FmuInfo,
-
     /// The model which gets an interface
     /// The option type is necessary as default values are required for the FMI interface.
     /// Otherwise, it is impossible to initialize the model before parameters are set.
@@ -73,9 +66,14 @@ pub struct Spring {
 }
 
 impl FmuFunctions for Spring {
-    /// Initialize the model after the fmi interface variables has been read and set. The experiment
-    /// setup (start time, stop time and tolerance) is not needed by this model.
-    fn exit_initialization_mode(&mut self, _experiment: &ExperimentSetup) -> Result<(), FmuError> {
+    /// Initialize the model after the fmi interface variables has been read and set.
+    ///
+    /// The context contains the information from the importer: the experiment setup (start time,
+    /// stop time and tolerance) and the instance information (instance name and the path to the
+    /// resources folder of the FMU, e.g., to load files that are packaged with the FMU). None of it
+    /// is needed by this model. Models that need the values later, e.g., in `do_step`, must store
+    /// a copy in their own fields.
+    fn exit_initialization_mode(&mut self, _context: &InitializationContext) -> Result<(), FmuError> {
         self.spring_model = Some(
             SpringModel {
                 mass: self.mass,

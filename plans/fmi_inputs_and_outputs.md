@@ -39,6 +39,10 @@ should give `Error`.
   the values in their own fields if they are needed later. `FmuInfo` is not used for this, as it is
   set at instantiation and kept across `Reset`, while the experiment values belong to a single
   simulation run and must be forgotten on `Reset`.
+  - Later change: the `FmuInfo` field is replaced by `InstanceInfo`, which is stored in
+    `FmuInstance` and passed to `exit_initialization_mode` together with the experiment setup, in
+    an `InitializationContext` (`context.experiment` and `context.instance`). Only the experiment
+    setup is forgotten on `Reset`.
 
 ### Summary of the standard on the experiment setup
 

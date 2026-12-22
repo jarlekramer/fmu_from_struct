@@ -2,7 +2,7 @@
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 /// The experiment setup given by the importer at the start of every simulation run. It is passed to
-/// `FmuFunctions::exit_initialization_mode`.
+/// `FmuFunctions::exit_initialization_mode` as part of the `InitializationContext`.
 ///
 /// In FMI 2, the values come from `fmi2SetupExperiment`, and in FMI 3 from the arguments to
 /// `fmi3EnterInitializationMode`. The FMU itself makes sure that the simulation starts at

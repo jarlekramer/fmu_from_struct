@@ -54,21 +54,19 @@ pub fn catch_panic(code: TokenStream2, panic_value: TokenStream2) -> TokenStream
 pub fn impl_init_functions(
     fmi_version: FmiVersion, 
     model_name: &syn::Ident, 
-    fmu_info_field_name: Option<syn::Ident>,
     fields: &[FieldInformation],
     model_description_id: &str,
 ) -> TokenStream2 {
     let instantiate_tokens = impl_instantiate(
         fmi_version, 
         model_name, 
-        fmu_info_field_name.clone(),
         fields,
         model_description_id
     );
     let setup_experiment_tokens = impl_setup_experiment(fmi_version, model_name);
     let enter_tokens = impl_enter_initialization_mode(fmi_version, model_name);
     let exit_tokens = impl_exit_initialization_mode(fmi_version, model_name);
-    let reset_tokes = impl_reset(fmi_version, model_name, fmu_info_field_name.clone());
+    let reset_tokes = impl_reset(fmi_version, model_name);
 
     quote! {
         #instantiate_tokens
@@ -86,7 +84,6 @@ pub fn impl_init_functions(
 fn impl_instantiate(
     fmi_version: FmiVersion, 
     structure_name: &syn::Ident, 
-    fmu_info_field_name: Option<syn::Ident>,
     fields: &[FieldInformation],
     model_description_id: &str,
 ) -> TokenStream2 {
@@ -163,26 +160,6 @@ fn impl_instantiate(
         FmiVersion::Fmi3 => 3,
     };
 
-    // The instance name and resource path are only used by the FMU info field
-    let fmu_info_code = if let Some(field_name) = fmu_info_field_name {
-        quote! {
-            let instance_name: String = if instance_name.is_null() {
-                String::new()
-            } else {
-                ffi::CStr::from_ptr(instance_name).to_string_lossy().into_owned()
-            };
-
-            instance.#field_name = FmuInfo {
-                name: instance_name,
-                resource_path: resource_path_from_c_str(resource_path, #fmi_major_version),
-            };
-        }
-    } else {
-        quote! {
-            let _ = (instance_name, resource_path);
-        }
-    };
-    
     // Find the fields with custom start values
     let mut fields_with_start_value: Vec<syn::Ident> = vec![];
     let mut start_value_tokens: Vec<TokenStream2> = vec![];
@@ -195,9 +172,17 @@ fn impl_instantiate(
 
     let instantiate_code = catch_panic(
         quote! {
+            // The instance name and resource path are stored in the wrapper, and passed to the
+            // model in exit_initialization_mode
+            let instance_info = InstanceInfo::from_fmi_arguments(
+                instance_name,
+                resource_path,
+                #fmi_major_version,
+            );
+
             // The box is needed to avoid the model to be dropped when it goes out of scope.
             let mut fmu_instance = Box::new(
-                FmuInstance::new(#structure_name::default())
+                FmuInstance::new(#structure_name::default(), instance_info)
             );
 
             let instance = &mut fmu_instance.model;
@@ -206,9 +191,6 @@ fn impl_instantiate(
             #(
                 instance.#fields_with_start_value = #start_value_tokens;
             )*
-            
-            // Add the FMU info field if present
-            #fmu_info_code
 
             Box::into_raw(fmu_instance).cast::<ffi::c_void>()
         },
@@ -328,7 +310,7 @@ fn impl_exit_initialization_mode(
         quote! {
             // An error from the model means that it can not be initialized. The error message is
             // dropped, as logging is not supported yet.
-            match instance.exit_initialization_mode(&experiment) {
+            match instance.exit_initialization_mode(context) {
                 Ok(()) => FmiStatus::Ok,
                 Err(_) => FmiStatus::Error,
             }
@@ -342,8 +324,10 @@ fn impl_exit_initialization_mode(
             unsafe {
                 #instance_tokens;
 
-                // Copied, so that the closure in the panic handler only borrows the user struct
-                let experiment: ExperimentSetup = fmu_instance.experiment;
+                // Borrowed before the closure in the panic handler, so that the closure only
+                // captures the two disjoint fields, and not the whole wrapper, also in crates with
+                // an edition before 2021
+                let context: &InitializationContext = &fmu_instance.context;
 
                 #exit_code
             }
@@ -376,7 +360,6 @@ pub fn impl_free_instance(fmi_version: FmiVersion, structure_name: &syn::Ident) 
 pub fn impl_reset(
     fmi_version: FmiVersion, 
     structure_name: &syn::Ident, 
-    fmu_info_field_name: Option<syn::Ident>
 ) -> TokenStream2 {
     let function_name = match fmi_version {
         FmiVersion::Fmi2 => quote! { fmi2Reset },
@@ -386,25 +369,9 @@ pub fn impl_reset(
     let instance_tokens = get_instance(structure_name);
     let attributes = exported_unsafe_function_attributes();
 
-    let fmu_info_clone_tokens = if let Some(field_name) = &fmu_info_field_name {
-        quote! { let fmu_info = instance.#field_name.clone(); }
-    } else {
-        quote! {}
-    };
-
-    let fmu_info_set_tokens = if let Some(field_name) = &fmu_info_field_name {
-        quote! { instance.#field_name = fmu_info; }
-    } else {
-        quote! {}
-    };
-
     let reset_code = catch_panic(
         quote! {
-            #fmu_info_clone_tokens
-
             *instance = #structure_name::default();
-
-            #fmu_info_set_tokens
 
             FmiStatus::Ok
         },
@@ -420,7 +387,8 @@ pub fn impl_reset(
                 let status = #reset_code;
 
                 // The experiment setup and time belong to a single simulation run, and must be
-                // given again by the importer before the next run
+                // given again by the importer before the next run. The instance information is
+                // kept, and passed to the model again in the next exit_initialization_mode
                 fmu_instance.reset_simulation_run();
 
                 status

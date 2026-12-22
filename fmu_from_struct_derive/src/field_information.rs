@@ -119,11 +119,6 @@ impl FieldInformation {
                     _ => unimplemented!("A field in the struct seems to have an unsupported type"),
                 };
 
-                // Skipping FmuInfo field
-                if field_type == "FmuInfo" {
-                    continue;
-                }
-
                 let field_information = FieldInformation {
                     name: field.ident.clone().unwrap(),
                     field_type,

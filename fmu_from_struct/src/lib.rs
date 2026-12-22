@@ -3,13 +3,15 @@ pub mod unimplemented_functions;
 
 mod experiment_setup;
 mod fmu_functions;
-mod fmu_info;
 mod fmu_instance;
+mod initialization_context;
+mod instance_info;
 
 pub use experiment_setup::ExperimentSetup;
 pub use fmu_functions::{FmuError, FmuFunctions, StepOutcome};
-pub use fmu_info::{resource_path_from_c_str, FmuInfo};
 pub use fmu_instance::FmuInstance;
+pub use initialization_context::InitializationContext;
+pub use instance_info::InstanceInfo;
 
 pub mod prelude {
     pub use std::ffi;
@@ -23,8 +25,8 @@ pub mod prelude {
     pub use super::FmuError;
     pub use super::StepOutcome;
     pub use fmu_from_struct_derive::Fmu;
-    pub use super::FmuInfo;
+    pub use super::InitializationContext;
     pub use super::ExperimentSetup;
+    pub use super::InstanceInfo;
     pub use super::FmuInstance;
-    pub use super::resource_path_from_c_str;
 }

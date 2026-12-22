@@ -3,7 +3,7 @@
 //!
 //! The parameters decide how the model behaves, so that the tests can trigger termination
 //! requests, errors and panics. The outputs show what the model has seen, e.g., the experiment
-//! setup and the time of the last step.
+//! setup, the instance information and the time of the last step.
 
 use fmu_from_struct::prelude::*;
 
@@ -43,17 +43,30 @@ pub struct TestModel {
     pub tolerance: f64,
     /// The `current_time` argument of the last call to `do_step`
     pub last_step_time: f64,
+    /// The instance name from the instance information
+    pub instance_name: String,
+    /// The resource path from the instance information
+    pub resource_path: String,
+
+    /// Private field with a type that is not a path, which the macro must ignore. Previously, the
+    /// search for the `FmuInfo` field made the macro panic for such fields.
+    _private_array: [f64; 2],
 }
 
 impl FmuFunctions for TestModel {
-    fn exit_initialization_mode(&mut self, experiment: &ExperimentSetup) -> Result<(), FmuError> {
+    fn exit_initialization_mode(&mut self, context: &InitializationContext) -> Result<(), FmuError> {
         if self.fail_initialization {
             return Err("initialization failed".into());
         }
 
+        let experiment = &context.experiment;
+
         self.start_time = experiment.start_time;
         self.stop_time = experiment.stop_time.unwrap_or(f64::NAN);
         self.tolerance = experiment.tolerance.unwrap_or(f64::NAN);
+
+        self.instance_name = context.instance.name.clone();
+        self.resource_path = context.instance.resource_path.to_string_lossy().into_owned();
 
         Ok(())
     }

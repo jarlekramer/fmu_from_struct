@@ -1,6 +1,6 @@
 //! The functions that the user implements for the struct, and the types they return.
 
-use crate::ExperimentSetup;
+use crate::InitializationContext;
 
 /// The error type returned by the functions in `FmuFunctions`. Any error type can be converted to
 /// it, so the `?` operator works with, e.g., `std::io::Error`, and a string can be used as an error
@@ -38,16 +38,17 @@ pub trait FmuFunctions {
     fn do_step(&mut self, current_time: f64, time_step: f64) -> Result<StepOutcome, FmuError>;
 
     /// Can be used to set internal (private) variables based on parameters from the model
-    /// description file. It Does nothing by default. Can be overridden if some custom 
+    /// description file. It Does nothing by default. Can be overridden if some custom
     /// initialization behavior is needed.
     ///
-    /// The experiment setup from the importer (start time, and optionally stop time and tolerance)
-    /// is passed as an argument. It is only available here, so models that need it later must
-    /// store a copy in their own fields.
+    /// The information from the importer is passed in the `context`: the experiment setup (start
+    /// time, and optionally stop time and tolerance) and information about the instance (name and
+    /// resource path). It is only available here, so models that need it later must store a copy
+    /// in their own fields.
     ///
     /// An error means that the model can not be initialized, e.g., because of invalid parameters
     /// or a time interval that the model is not valid for, and the simulation can not start.
-    fn exit_initialization_mode(&mut self, _experiment: &ExperimentSetup) -> Result<(), FmuError> {
+    fn exit_initialization_mode(&mut self, _context: &InitializationContext) -> Result<(), FmuError> {
         Ok(())
     }
 }

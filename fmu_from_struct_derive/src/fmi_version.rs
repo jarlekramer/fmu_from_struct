@@ -52,8 +52,6 @@ impl FmiVersion {
                 }
             }
         }
-        
-        println!("Info: found FMI version {:?}", fmi_version);
 
         fmi_version
     }

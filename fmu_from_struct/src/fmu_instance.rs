@@ -1,6 +1,6 @@
 //! The FMU instance wrapper around the user struct, with the state that the FMI standard needs.
 
-use crate::ExperimentSetup;
+use crate::{ExperimentSetup, InitializationContext, InstanceInfo};
 
 /// Relative tolerance used when comparing time values from the importer with the time of the FMU.
 /// Needed as the importer may compute the communication points in a different way than the FMU,
@@ -19,8 +19,9 @@ pub struct FmuInstance<T> {
     /// is owned here and freed on the next call to the string getter (or when the instance is
     /// freed).
     pub string_buffer: Vec<std::ffi::CString>,
-    /// The experiment setup of the current simulation run
-    pub experiment: ExperimentSetup,
+    /// The information that is passed to `exit_initialization_mode`: the experiment setup of the
+    /// current simulation run, and the information about the instance from instantiation
+    pub context: InitializationContext,
     /// The current simulation time of the FMU, i.e., the end time of the last successful step, or
     /// the start time if no step has been taken yet
     pub current_time: f64,
@@ -29,11 +30,14 @@ pub struct FmuInstance<T> {
 }
 
 impl<T> FmuInstance<T> {
-    pub fn new(model: T) -> Self {
+    pub fn new(model: T, instance_info: InstanceInfo) -> Self {
         Self {
             model,
             string_buffer: Vec::new(),
-            experiment: ExperimentSetup::default(),
+            context: InitializationContext {
+                experiment: ExperimentSetup::default(),
+                instance: instance_info,
+            },
             current_time: 0.0,
             terminated: false,
         }
@@ -41,14 +45,14 @@ impl<T> FmuInstance<T> {
 
     /// Stores the experiment setup from the importer, and sets the time to the start time.
     pub fn set_experiment(&mut self, experiment: ExperimentSetup) {
-        self.experiment = experiment;
+        self.context.experiment = experiment;
         self.current_time = experiment.start_time;
         self.terminated = false;
     }
 
     /// Resets the values that belong to a single simulation run, i.e., the experiment setup and
     /// the current time. Used when the instance is reset, as the importer must give a new
-    /// experiment setup before the next run.
+    /// experiment setup before the next run. The instance information is kept.
     pub fn reset_simulation_run(&mut self) {
         self.set_experiment(ExperimentSetup::default());
     }
@@ -85,7 +89,7 @@ impl<T> FmuInstance<T> {
             return false;
         }
 
-        if let Some(stop_time) = self.experiment.stop_time {
+        if let Some(stop_time) = self.context.experiment.stop_time {
             let end_time = current_communication_point + communication_step_size;
 
             if end_time - stop_time > tolerance(end_time, stop_time) {
@@ -102,7 +106,7 @@ mod tests {
     use super::*;
 
     fn instance_with_experiment(stop_time: Option<f64>) -> FmuInstance<()> {
-        let mut instance = FmuInstance::new(());
+        let mut instance = FmuInstance::new((), InstanceInfo::default());
         instance.set_experiment(ExperimentSetup { start_time: 1.0, stop_time, tolerance: None });
         instance
     }
@@ -162,14 +166,18 @@ mod tests {
     }
 
     #[test]
-    fn reset_forgets_the_experiment() {
-        let mut instance = instance_with_experiment(Some(2.0));
+    fn reset_forgets_the_experiment_but_not_the_instance_info() {
+        let instance_info = InstanceInfo { name: "instance".to_string(), ..Default::default() };
+
+        let mut instance = FmuInstance::new((), instance_info.clone());
+        instance.set_experiment(ExperimentSetup { start_time: 1.0, stop_time: Some(2.0), tolerance: None });
         instance.current_time = 1.5;
         instance.terminated = true;
 
         instance.reset_simulation_run();
 
-        assert_eq!(instance.experiment, ExperimentSetup::default());
+        assert_eq!(instance.context.experiment, ExperimentSetup::default());
+        assert_eq!(instance.context.instance, instance_info);
         assert_eq!(instance.current_time, 0.0);
         assert!(!instance.terminated);
     }

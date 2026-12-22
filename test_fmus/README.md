@@ -5,7 +5,8 @@ functions directly, the same way an importer would, and check the status codes, 
 and variable values. They are run with the rest of the workspace by `cargo test --workspace`.
 
 - `shared/model.rs`: the test model. Its parameters decide when it asks to terminate, returns an
-  error or panics, and its outputs show what it has seen (e.g., the experiment setup).
+  error or panics, and its outputs show what it has seen (e.g., the experiment setup and the
+  instance information).
 - `shared/helpers.rs`: helpers that read value references and the guid / instantiation token from
   the model description embedded in the library, so the tests do not hard-code them.
 - `fmi2` and `fmi3`: one crate for each FMI version, which compile the shared model with the

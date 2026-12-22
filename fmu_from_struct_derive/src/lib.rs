@@ -9,7 +9,6 @@ mod get_and_set;
 mod do_step;
 mod fmi_version;
 mod state_management;
-mod fmu_info;
 
 use field_information::FieldInformation;
 use fmi_version::FmiVersion;
@@ -48,8 +47,6 @@ pub fn fmu_from_struct_derive(input: TokenStream) -> TokenStream {
     let fmi_version = FmiVersion::parse(&input);
     let fields: Vec<FieldInformation> = FieldInformation::parse(&input);
 
-    let fmu_info_field_name = fmu_info::search_for_fmu_info_field_name(&input);
-
     // Generate the model description. It is written to file, so that it can be inspected, and
     // embedded in the compiled library, so that it can be packaged together with the library.
     let model_description = model_description::generate_model_description(
@@ -66,7 +63,6 @@ pub fn fmu_from_struct_derive(input: TokenStream) -> TokenStream {
     let init_tokens = model_management::impl_init_functions(
         fmi_version, 
         name, 
-        fmu_info_field_name,
         &fields,
         &model_description.id
     );

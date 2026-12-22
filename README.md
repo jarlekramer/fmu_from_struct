@@ -66,7 +66,19 @@ The most important rules are:
   - `Ok(StepOutcome::Continue)` when the step was successful.
   - `Ok(StepOutcome::Terminate)` when the step was successful, but the model asks the importer to stop the simulation (e.g., because an end condition is reached).
   - `Err(...)` when the step failed. The error type, `FmuError`, is a boxed error, so the `?` operator works with any error type, and a string can be used with `Err("message".into())`. The FMU then returns an error to the importer, and the simulation stops. Panics are treated the same way.
-- The trait also has an optional `exit_initialization_mode` function, which can be used to set up internal state from the parameters before the simulation starts. It gets the experiment setup from the importer as an argument (`ExperimentSetup`, with the start time, and optionally the stop time and the tolerance for internal solvers). The values are only passed here, so store a copy in the struct if they are needed later. It returns `Result<(), FmuError>`, so the model can reject, e.g., invalid parameters.
+- The trait also has an optional `exit_initialization_mode` function, which can be used to set up internal state from the parameters before the simulation starts. It gets the information from the importer as an argument, in an `InitializationContext` with two fields:
+  - `experiment` (`ExperimentSetup`): the start time, and optionally the stop time and the tolerance for internal solvers.
+  - `instance` (`InstanceInfo`): the instance name, and the path to the `resources` folder of the FMU, e.g., to load files that are packaged with the FMU.
+
+  The values are only passed here, so store a copy in the struct if they are needed later. It returns `Result<(), FmuError>`, so the model can reject, e.g., invalid parameters or missing files. For example:
+
+  ```rust
+  fn exit_initialization_mode(&mut self, context: &InitializationContext) -> Result<(), FmuError> {
+      let settings = std::fs::read_to_string(context.instance.resource_path.join("settings.json"))?;
+      // ...
+      Ok(())
+  }
+  ```
 - The FMU itself checks that each step starts where the previous one ended (the start time for the first step), and returns an error if a step would go past the stop time.
 
 ## Building the FMU
@@ -86,7 +98,7 @@ This gives `target/fmu/release/GainAdder.fmu`. All arguments except the ones bel
 A plain `cargo build` can not produce the FMU on its own, as cargo has no way to run code after a build is finished.
 
 ## Getting Started
-Check the [examples](https://github.com/jarlekramer/fmu_from_struct/tree/main/examples) folder for more complete code examples on how to use this macro. In particular, there is an example called "spring" which attempts to show the most important ways to use this macro with a simple spring model, including how to use the optional `FmuInfo` field, how to select the FMI version with cargo features, and how to run the FMU from Python with [FMPy](https://github.com/CATIA-Systems/FMPy).
+Check the [examples](https://github.com/jarlekramer/fmu_from_struct/tree/main/examples) folder for more complete code examples on how to use this macro. In particular, there is an example called "spring" which attempts to show the most important ways to use this macro with a simple spring model, including how to use `exit_initialization_mode`, how to select the FMI version with cargo features, and how to run the FMU from Python with [FMPy](https://github.com/CATIA-Systems/FMPy).
 
 Another example, from an external github page, is the implementation of the [stormbird lifting line FMU](https://github.com/NTNU-IMT/stormbird/tree/main/interfaces/fmus/stormbird_lifting_line). This example is more complex than the basic spring example, but the same basic steps and architecture are used.
 
@@ -170,7 +182,7 @@ Functions for features that are not supported are still exported, as the standar
 | Intermediate update callback | – | ✅ `providesIntermediateUpdate` | ❌ |
 | **Packaging (with `cargo-fmu-from-struct`)** | | | |
 | FMU zip file with model description and binary | ✅ | ✅ | ✅ |
-| Resources folder | ✅ | ✅ | ✅ The path is available to the model through `FmuInfo` |
+| Resources folder | ✅ | ✅ | ✅ The path is passed to `exit_initialization_mode`, in `InitializationContext::instance` |
 | Binaries for several platforms in one FMU | ✅ | ✅ | ❌ One platform per FMU |
 | Source code FMUs | ✅ | ✅ | ❌ |
 | Documentation, licenses and other optional folders | ✅ `documentation`, `licenses`, `extra` | ✅ `documentation`, `licenses`, `extra` | ❌ |
