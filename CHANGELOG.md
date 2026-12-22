@@ -51,6 +51,9 @@
 - The getters and setters return `Error` if the value reference array or the value array is NULL, unless `nValueReferences` is 0.
 - FMI 2: `fmi2Instantiate` took `fmuType` as a Rust enum, so an invalid value from the importer was undefined behaviour. It is now taken as an integer. The same applies to the `fmi2StatusKind` argument of the status functions.
 - FMI 2: `fmi2GetStatus`, `fmi2GetIntegerStatus` and `fmi2GetStringStatus`, and the other status kinds of `fmi2GetRealStatus` and `fmi2GetBooleanStatus`, now return `Discard` instead of `Error`, as the standard requires for status information that the FMU does not provide.
+- Getters and setters for a type that the FMU has no variables of returned `Error` even when `nValueReferences` was 0. They now return `Ok` in that case, as the standard requires, and `Error` only when variables are actually requested.
+- `DoStep` accepted an infinite communication step size, which bypassed the time tolerance checks. The step size must now be a finite number larger than zero.
+- FMI 2: The `index` attribute of `<Unknown>` in `<Outputs>` and `<InitialUnknowns>` in the model description used the value reference instead of the 1-based index of the variable in `<ModelVariables>`, as the standard defines. These happened to be equal with the current value reference assignment, but the index is now computed from the variable's position.
 
 ## 0.3.0 - 2026.11.01
 
