@@ -6,7 +6,6 @@
 
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn;
 
 use crate::fmi_version::FmiVersion;
 
@@ -236,7 +235,7 @@ impl FieldInformation {
     pub fn filter_on_type(fields: &[Self], field_type: &syn::Ident) -> Vec<Self> {
         fields.iter()
             .filter(|field| field.field_type == *field_type)
-            .map(|field| field.clone())
+            .cloned()
             .collect()
     }
 
@@ -384,7 +383,7 @@ impl FieldInformation {
             "String" => "String".to_string(),
             _ => panic!(
                 "From field_information.rs, get_fmi_type_name. Type not supported: {}",
-                field_type.to_string()
+                field_type
             ),
         }
     }

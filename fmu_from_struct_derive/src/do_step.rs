@@ -3,17 +3,18 @@
 use proc_macro2::TokenStream as TokenStream2;
 
 use quote::quote;
-use syn;
 
+use crate::exported_unsafe_function_attributes;
 use crate::fmi_version::FmiVersion;
-use crate::model_management::{get_fmu_instance, catch_panic};
+use crate::model_management::get_fmu_instance;
 
 pub fn impl_do_step(fmi_version: FmiVersion, structure_name: &syn::Ident) -> TokenStream2 {
+    let attributes = exported_unsafe_function_attributes();
+
     let function_signature = match fmi_version {
         FmiVersion::Fmi2 => quote! {
-            #[no_mangle]
-            #[allow(non_snake_case)]
-            pub extern "C" fn fmi2DoStep(
+            #attributes
+            pub unsafe extern "C" fn fmi2DoStep(
                 instance_ptr: *mut ffi::c_void,
                 current_communication_point: f64,
                 communication_step_size: f64,
@@ -21,9 +22,8 @@ pub fn impl_do_step(fmi_version: FmiVersion, structure_name: &syn::Ident) -> Tok
             ) -> FmiStatus
         },
         FmiVersion::Fmi3 => quote! {
-            #[no_mangle]
-            #[allow(non_snake_case)]
-            pub extern "C" fn fmi3DoStep(
+            #attributes
+            pub unsafe extern "C" fn fmi3DoStep(
                 instance_ptr: *mut ffi::c_void,
                 current_communication_point: f64,
                 communication_step_size: f64,
@@ -61,30 +61,45 @@ pub fn impl_do_step(fmi_version: FmiVersion, structure_name: &syn::Ident) -> Tok
         FmiVersion::Fmi3 => quote! { FmiStatus::Ok },
     };
 
+    // After a successful step, the FMU has reached the end of the step. Otherwise, the time is
+    // unchanged.
+    let status_tokens = quote! {
+        match outcome {
+            Some(outcome) => {
+                fmu_instance.current_time = current_communication_point + communication_step_size;
+
+                match outcome {
+                    StepOutcome::Continue => FmiStatus::Ok,
+                    StepOutcome::Terminate => {
+                        fmu_instance.terminated = true;
+
+                        #terminate_status_tokens
+                    },
+                }
+            },
+            None => FmiStatus::Error,
+        }
+    };
+
     // The output arguments in FMI 3 are always written, also when the step fails. The standard
     // says that the values are undefined after an error, but writing them avoids that importers
     // read uninitialized memory. Events and early return are not supported, so these are always
     // false.
-    let write_outputs_tokens = match fmi_version {
-        FmiVersion::Fmi2 => quote! {},
+    let return_status_tokens = match fmi_version {
+        FmiVersion::Fmi2 => status_tokens,
         FmiVersion::Fmi3 => quote! {
+            let status = #status_tokens;
+
             *event_handling_needed = false;
             *terminate_simulation = fmu_instance.terminated;
             *early_return = false;
             *last_successful_time = fmu_instance.current_time;
+
+            status
         },
     };
 
-    // An error from the model and a panic are treated the same way, as a failed step. The error
-    // message is dropped, as logging is not supported yet.
-    let do_step_code = catch_panic(
-        quote! {
-            instance.do_step(current_communication_point, communication_step_size).ok()
-        },
-        quote! { None }
-    );
-
-    let tokens = quote! {
+    quote! {
         #function_signature {
             unsafe {
                 #fmu_instance_tokens;
@@ -100,37 +115,19 @@ pub fn impl_do_step(fmi_version: FmiVersion, structure_name: &syn::Ident) -> Tok
                 ) {
                     let instance: &mut #structure_name = &mut fmu_instance.model;
 
-                    #do_step_code
+                    // An error from the model and a panic are treated the same way, as a failed
+                    // step. The error message is dropped, as logging is not supported yet.
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        instance.do_step(current_communication_point, communication_step_size).ok()
+                    })).ok().flatten()
                 } else {
                     None
                 };
 
-                // After a successful step, the FMU has reached the end of the step. Otherwise,
-                // the time is unchanged.
-                let status = match outcome {
-                    Some(outcome) => {
-                        fmu_instance.current_time = current_communication_point + communication_step_size;
-
-                        match outcome {
-                            StepOutcome::Continue => FmiStatus::Ok,
-                            StepOutcome::Terminate => {
-                                fmu_instance.terminated = true;
-
-                                #terminate_status_tokens
-                            },
-                        }
-                    },
-                    None => FmiStatus::Error,
-                };
-
-                #write_outputs_tokens
-
-                status
+                #return_status_tokens
             }
         }
-    };
-
-    tokens
+    }
 }
 
 /// FMI 2 only: implements `fmi2GetRealStatus` and `fmi2GetBooleanStatus`, which the importer can
@@ -147,11 +144,11 @@ pub fn impl_status_functions(fmi_version: FmiVersion, structure_name: &syn::Iden
     }
 
     let fmu_instance_tokens = get_fmu_instance(structure_name);
+    let attributes = exported_unsafe_function_attributes();
 
     quote! {
-        #[no_mangle]
-        #[allow(non_snake_case)]
-        pub extern "C" fn fmi2GetRealStatus(
+        #attributes
+        pub unsafe extern "C" fn fmi2GetRealStatus(
             instance_ptr: *mut ffi::c_void,
             status_kind: i32,
             value: *mut f64,
@@ -173,9 +170,8 @@ pub fn impl_status_functions(fmi_version: FmiVersion, structure_name: &syn::Iden
             }
         }
 
-        #[no_mangle]
-        #[allow(non_snake_case)]
-        pub extern "C" fn fmi2GetBooleanStatus(
+        #attributes
+        pub unsafe extern "C" fn fmi2GetBooleanStatus(
             instance_ptr: *mut ffi::c_void,
             status_kind: i32,
             value: *mut i32,
@@ -188,7 +184,7 @@ pub fn impl_status_functions(fmi_version: FmiVersion, structure_name: &syn::Iden
                 }
 
                 if status_kind == fmi2StatusKind::fmi2Terminated as i32 {
-                    *value = if fmu_instance.terminated { 1 } else { 0 };
+                    *value = i32::from(fmu_instance.terminated);
 
                     FmiStatus::Ok
                 } else {

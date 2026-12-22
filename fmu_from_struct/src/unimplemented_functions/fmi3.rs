@@ -210,7 +210,7 @@ pub extern "C" fn fmi3UpdateDiscreteStates(
 // -------------------------- Set and get ----------------------------------------------------------
 #[no_mangle]
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn fmi3GetBinary(
+pub extern "C" fn fmi3GetBinary(
     _instance: *mut ffi::c_void,
     _valueReferences: *const u32,
     _nValueReferences: usize,
@@ -223,7 +223,7 @@ pub unsafe extern "C" fn fmi3GetBinary(
 
 #[no_mangle]
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn fmi3GetClock(
+pub extern "C" fn fmi3GetClock(
     _instance: *mut ffi::c_void,
     _valueReferences: *const u32,
     _nValueReferences: usize,

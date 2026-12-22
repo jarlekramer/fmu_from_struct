@@ -24,8 +24,8 @@
 use proc_macro2::TokenStream as TokenStream2;
 
 use quote::quote;
-use syn;
 
+use crate::exported_unsafe_function_attributes;
 use super::fmi_version::FmiVersion;
 
 pub fn impl_state_managment(fmi_version: FmiVersion, structure_name: &syn::Ident) -> TokenStream2 {
@@ -52,12 +52,13 @@ fn impl_get_state(fmi_version: FmiVersion, _structure_name: &syn::Ident) -> Toke
         FmiVersion::Fmi3 => quote! { fmi3GetFMUState },
     };
 
+    let attributes = exported_unsafe_function_attributes();
+
     quote! {
-        #[no_mangle]
-        #[allow(non_snake_case)]
+        #attributes
         pub unsafe extern "C" fn #function_name(
-            instance_ptr: *const ffi::c_void,
-            state_ptr: *mut *mut ffi::c_void,
+            _instance_ptr: *const ffi::c_void,
+            _state_ptr: *mut *mut ffi::c_void,
         ) -> FmiStatus {
             FmiStatus::Error
         }
@@ -70,12 +71,13 @@ fn impl_set_state(fmi_version: FmiVersion, _structure_name: &syn::Ident) -> Toke
         FmiVersion::Fmi3 => quote! { fmi3SetFMUState },
     };
 
+    let attributes = exported_unsafe_function_attributes();
+
     quote! {
-        #[no_mangle]
-        #[allow(non_snake_case)]
+        #attributes
         pub unsafe extern "C" fn #function_name(
-            instance_ptr: *mut ffi::c_void,
-            state_ptr: *mut ffi::c_void,
+            _instance_ptr: *mut ffi::c_void,
+            _state_ptr: *mut ffi::c_void,
         ) -> FmiStatus {
             FmiStatus::Error
         }
@@ -85,16 +87,17 @@ fn impl_set_state(fmi_version: FmiVersion, _structure_name: &syn::Ident) -> Toke
 fn impl_free_state(fmi_version: FmiVersion, _structure_name: &syn::Ident) -> TokenStream2 {    
     let function_signature = match fmi_version {
         FmiVersion::Fmi2 => quote! { 
-            fmi2FreeFMUstate(instance_ptr: *const ffi::c_void, state_ptr: *mut *mut ffi::c_void) -> FmiStatus 
+            fmi2FreeFMUstate(_instance_ptr: *const ffi::c_void, _state_ptr: *mut *mut ffi::c_void) -> FmiStatus 
         },
         FmiVersion::Fmi3 => quote! {
-            fmi3FreeFMUState(instance_ptr: *const ffi::c_void, state_ptr: *mut *mut ffi::c_void) -> FmiStatus
+            fmi3FreeFMUState(_instance_ptr: *const ffi::c_void, _state_ptr: *mut *mut ffi::c_void) -> FmiStatus
         },
     };
     
+    let attributes = exported_unsafe_function_attributes();
+
     quote! {
-        #[no_mangle]
-        #[allow(non_snake_case)]
+        #attributes
         pub unsafe extern "C" fn #function_signature {
             FmiStatus::Error
         }
@@ -112,14 +115,15 @@ fn impl_serialize_state(fmi_version: FmiVersion, _structure_name: &syn::Ident) -
         FmiVersion::Fmi3 => quote! { *mut u8 },
     };
 
+    let attributes = exported_unsafe_function_attributes();
+
     quote! {
-        #[no_mangle]
-        #[allow(non_snake_case)]
+        #attributes
         pub unsafe extern "C" fn #serialize_function_name(
-            instance_ptr: *mut ffi::c_void,
-            state_ptr: *mut ffi::c_void,
-            serialized_state: #serialized_state_type,
-            size: usize,
+            _instance_ptr: *mut ffi::c_void,
+            _state_ptr: *mut ffi::c_void,
+            _serialized_state: #serialized_state_type,
+            _size: usize,
         ) -> FmiStatus {
             FmiStatus::Error
         }
@@ -136,29 +140,30 @@ fn impl_deserialize_state(fmi_version: FmiVersion, _structure_name: &syn::Ident)
         FmiVersion::Fmi2 => {
             quote! {
                 fmi2DeSerializeFMUstate(
-                    instance_ptr: *mut ffi::c_void,
-                    serialized_state: #serialized_state_type,
-                    size: usize,
-                    state_ptr: *mut *mut ffi::c_void,
+                    _instance_ptr: *mut ffi::c_void,
+                    _serialized_state: #serialized_state_type,
+                    _size: usize,
+                    _state_ptr: *mut *mut ffi::c_void,
                 )
             }
         },
         FmiVersion::Fmi3 => {
             quote! {
                 fmi3DeserializeFMUState(
-                    instance_ptr: *mut ffi::c_void,
-                    serialized_state: #serialized_state_type,
-                    size: usize,
-                    state_ptr: *mut *mut ffi::c_void,
+                    _instance_ptr: *mut ffi::c_void,
+                    _serialized_state: #serialized_state_type,
+                    _size: usize,
+                    _state_ptr: *mut *mut ffi::c_void,
                 )
             }
         }
     };
 
+    let attributes = exported_unsafe_function_attributes();
+
     quote! {
-        #[no_mangle]
-        #[allow(non_snake_case)]
-        pub extern "C" fn #function_signature -> FmiStatus {
+        #attributes
+        pub unsafe extern "C" fn #function_signature -> FmiStatus {
             FmiStatus::Error
         }
     }
@@ -170,13 +175,14 @@ fn impl_serialized_state_size(fmi_version: FmiVersion, _structure_name: &syn::Id
         FmiVersion::Fmi3 => quote! { fmi3SerializedFMUStateSize },
     };
 
+    let attributes = exported_unsafe_function_attributes();
+
     quote! {
-        #[no_mangle]
-        #[allow(non_snake_case)]
-        pub extern "C" fn #function_name(
-            instance_ptr: *mut ffi::c_void,
-            state_ptr: *mut ffi::c_void,
-            size: *mut usize,
+        #attributes
+        pub unsafe extern "C" fn #function_name(
+            _instance_ptr: *mut ffi::c_void,
+            _state_ptr: *mut ffi::c_void,
+            _size: *mut usize,
         ) -> FmiStatus {
             FmiStatus::Error
         }

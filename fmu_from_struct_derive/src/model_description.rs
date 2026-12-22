@@ -102,14 +102,14 @@ pub fn generate_model_description(
 
     // ------------------------- Header ------------------------------------------------------------
 
-    write!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n").unwrap();
-    write!(xml, "<fmiModelDescription\n").unwrap();
-    write!(xml, "    fmiVersion=\"{}\"\n", fmi_version.to_model_description_string()).unwrap();
-    write!(xml, "    modelName=\"{}\"\n", name).unwrap();
-    write!(xml, "    description=\"to come\"\n").unwrap();
-    write!(xml, "    generationTool=\"The fmu_from_struct macro for automatic fmi generation for rust structs\"\n").unwrap();
-    write!(xml, "    {}=\"{}\"\n", id_string, ID_PLACEHOLDER).unwrap();
-    write!(xml, ">\n").unwrap();
+    writeln!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>").unwrap();
+    writeln!(xml, "<fmiModelDescription").unwrap();
+    writeln!(xml, "    fmiVersion=\"{}\"", fmi_version.to_model_description_string()).unwrap();
+    writeln!(xml, "    modelName=\"{}\"", name).unwrap();
+    writeln!(xml, "    description=\"to come\"").unwrap();
+    writeln!(xml, "    generationTool=\"The fmu_from_struct macro for automatic fmi generation for rust structs\"").unwrap();
+    writeln!(xml, "    {}=\"{}\"", id_string, ID_PLACEHOLDER).unwrap();
+    writeln!(xml, ">").unwrap();
 
     // The do_step function accepts any time step, so variable step sizes are supported. The
     // standard defaults to false if the attribute is not set.
@@ -121,10 +121,10 @@ pub fn generate_model_description(
 
     // ------------------------- ModelVariables ----------------------------------------------------
 
-    write!(xml, "<ModelVariables>\n").unwrap();
+    writeln!(xml, "<ModelVariables>").unwrap();
 
     if fmi_version == FmiVersion::Fmi3 {
-        write!(xml, "    <Float64 name=\"time\" valueReference=\"0\" causality=\"independent\" variability=\"continuous\"/>\n").unwrap();
+        writeln!(xml, "    <Float64 name=\"time\" valueReference=\"0\" causality=\"independent\" variability=\"continuous\"/>").unwrap();
     }
 
     for field in fields {
@@ -135,46 +135,46 @@ pub fn generate_model_description(
 
 
     // ------------------------- ModelStructure ----------------------------------------------------
-    write!(xml, "<ModelStructure>\n").unwrap();
+    writeln!(xml, "<ModelStructure>").unwrap();
     let outputs: Vec<usize> = fields.iter()
         .filter(|field| field.causality == Causality::Output)
         .map(|field| field.value_reference).collect();
 
     match fmi_version {
         FmiVersion::Fmi2 => {
-            write!(xml, "    <Outputs>\n").unwrap();
+            writeln!(xml, "    <Outputs>").unwrap();
             for vr in &outputs {
-                write!(
+                writeln!(
                     xml,
-                    "        <Unknown index=\"{}\"/>\n",
+                    "        <Unknown index=\"{}\"/>",
                     vr,
                 ).unwrap();
             }
-            write!(xml, "    </Outputs>\n").unwrap();
+            writeln!(xml, "    </Outputs>").unwrap();
 
-            write!(xml, "   <InitialUnknowns>\n").unwrap();
+            writeln!(xml, "   <InitialUnknowns>").unwrap();
             for vr in &outputs {
-                write!(
+                writeln!(
                     xml,
-                    "        <Unknown index=\"{}\"/>\n",
+                    "        <Unknown index=\"{}\"/>",
                     vr,
                 ).unwrap();
             }
-            write!(xml, "   </InitialUnknowns>\n").unwrap();
+            writeln!(xml, "   </InitialUnknowns>").unwrap();
         },
         FmiVersion::Fmi3 => {
             for vr in &outputs {
-                write!(
+                writeln!(
                     xml,
-                    "        <Output valueReference=\"{}\"/>\n",
+                    "        <Output valueReference=\"{}\"/>",
                     vr,
                 ).unwrap();
             }
 
             for vr in &outputs {
-                write!(
+                writeln!(
                     xml,
-                    "        <InitialUnknown valueReference=\"{}\"/>\n",
+                    "        <InitialUnknown valueReference=\"{}\"/>",
                     vr,
                 ).unwrap();
             }
@@ -185,7 +185,7 @@ pub fn generate_model_description(
 
     // ------------------------- End ---------------------------------------------------------------
 
-    write!(xml, "</fmiModelDescription>\n").unwrap();
+    writeln!(xml, "</fmiModelDescription>").unwrap();
 
     // The id is computed from the content of the model description, so that it only changes when
     // the model changes. This makes it possible to compare model descriptions from different

@@ -4,7 +4,7 @@
 //! Usage: `cargo fmu-from-struct [OPTIONS] [CARGO BUILD ARGS]...`. See the `HELP` text below.
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 use std::io::BufReader;
 
@@ -287,8 +287,8 @@ fn target_triple(cargo: &str, arguments: &Arguments) -> Result<String, CliError>
 /// folder of the compiled library relative to the target directory, e.g., 'debug', 'release' or
 /// 'x86_64-unknown-linux-gnu/release'.
 fn default_output_path(
-    target_dir: &PathBuf,
-    library_path: &PathBuf,
+    target_dir: &Path,
+    library_path: &Path,
     model_description: &ModelDescription
 ) -> PathBuf {
     let profile_folder = library_path.parent()

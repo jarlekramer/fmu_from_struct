@@ -6,8 +6,8 @@
 use proc_macro2::TokenStream as TokenStream2;
 
 use quote::quote;
-use syn;
 
+use crate::exported_unsafe_function_attributes;
 use crate::fmi_version::FmiVersion;
 use crate::field_information::FieldInformation;
 
@@ -21,7 +21,7 @@ pub fn get_instance(structure_name: &syn::Ident) -> TokenStream2 {
         }
 
         let fmu_instance: &mut FmuInstance<#structure_name> = 
-            &mut *(instance_ptr as *mut FmuInstance<#structure_name>);
+            &mut *instance_ptr.cast::<FmuInstance<#structure_name>>();
         let instance: &mut #structure_name = &mut fmu_instance.model
     }
 }
@@ -35,7 +35,7 @@ pub fn get_fmu_instance(structure_name: &syn::Ident) -> TokenStream2 {
         }
 
         let fmu_instance: &mut FmuInstance<#structure_name> = 
-            &mut *(instance_ptr as *mut FmuInstance<#structure_name>)
+            &mut *instance_ptr.cast::<FmuInstance<#structure_name>>()
     }
 }
 
@@ -90,11 +90,12 @@ fn impl_instantiate(
     fields: &[FieldInformation],
     model_description_id: &str,
 ) -> TokenStream2 {
+    let attributes = exported_unsafe_function_attributes();
+
     let function_signature = match fmi_version {
-        FmiVersion::Fmi2 => quote! { 
-            #[no_mangle]
-            #[allow(non_snake_case)]
-            pub extern "C" fn fmi2Instantiate(
+        FmiVersion::Fmi2 => quote! {
+            #attributes
+            pub unsafe extern "C" fn fmi2Instantiate(
                 instance_name: *const ffi::c_char,
                 // fmi2Type, taken as an integer, as an invalid value from the importer would be
                 // undefined behaviour for a Rust enum
@@ -107,9 +108,8 @@ fn impl_instantiate(
             ) -> *mut ffi::c_void 
         },
         FmiVersion::Fmi3 => quote! {
-            #[no_mangle]
-            #[allow(non_snake_case)]
-            pub extern "C" fn fmi3InstantiateCoSimulation(
+            #attributes
+            pub unsafe extern "C" fn fmi3InstantiateCoSimulation(
                 instance_name: *const ffi::c_char,
                 instantiation_token: *const ffi::c_char,
                 resource_path: *const ffi::c_char,
@@ -163,15 +163,24 @@ fn impl_instantiate(
         FmiVersion::Fmi3 => 3,
     };
 
+    // The instance name and resource path are only used by the FMU info field
     let fmu_info_code = if let Some(field_name) = fmu_info_field_name {
         quote! {
+            let instance_name: String = if instance_name.is_null() {
+                String::new()
+            } else {
+                ffi::CStr::from_ptr(instance_name).to_string_lossy().into_owned()
+            };
+
             instance.#field_name = FmuInfo {
                 name: instance_name,
                 resource_path: resource_path_from_c_str(resource_path, #fmi_major_version),
             };
         }
     } else {
-        quote! {}
+        quote! {
+            let _ = (instance_name, resource_path);
+        }
     };
     
     // Find the fields with custom start values
@@ -201,7 +210,7 @@ fn impl_instantiate(
             // Add the FMU info field if present
             #fmu_info_code
 
-            Box::into_raw(fmu_instance) as *mut ffi::c_void
+            Box::into_raw(fmu_instance).cast::<ffi::c_void>()
         },
         quote! { ptr::null_mut() }
     );
@@ -211,12 +220,6 @@ fn impl_instantiate(
             unsafe {
                 #check_arguments_tokens
 
-                let instance_name: String = if instance_name.is_null() {
-                    String::new()
-                } else {
-                    ffi::CStr::from_ptr(instance_name).to_string_lossy().into_owned()
-                };
-                
                 #instantiate_code
             }
         }
@@ -231,11 +234,11 @@ fn impl_setup_experiment(fmi_version: FmiVersion, structure_name: &syn::Ident) -
     }
 
     let fmu_instance_tokens = get_fmu_instance(structure_name);
+    let attributes = exported_unsafe_function_attributes();
 
     quote! {
-        #[no_mangle]
-        #[allow(non_snake_case)]
-        pub extern "C" fn fmi2SetupExperiment(
+        #attributes
+        pub unsafe extern "C" fn fmi2SetupExperiment(
             instance_ptr: *mut ffi::c_void,
             tolerance_defined: i32,
             tolerance: f64,
@@ -264,12 +267,12 @@ fn impl_setup_experiment(fmi_version: FmiVersion, structure_name: &syn::Ident) -
 /// it from `fmi2SetupExperiment`, which must be called before this function.
 fn impl_enter_initialization_mode(fmi_version: FmiVersion, structure_name: &syn::Ident) -> TokenStream2 {
     let fmu_instance_tokens = get_fmu_instance(structure_name);
+    let attributes = exported_unsafe_function_attributes();
 
     match fmi_version {
         FmiVersion::Fmi2 => quote! {
-            #[no_mangle]
-            #[allow(non_snake_case)]
-            pub extern "C" fn fmi2EnterInitializationMode(instance_ptr: *mut ffi::c_void) -> FmiStatus {
+            #attributes
+            pub unsafe extern "C" fn fmi2EnterInitializationMode(instance_ptr: *mut ffi::c_void) -> FmiStatus {
                 if instance_ptr.is_null() {
                     return FmiStatus::Error;
                 }
@@ -278,9 +281,8 @@ fn impl_enter_initialization_mode(fmi_version: FmiVersion, structure_name: &syn:
             }
         },
         FmiVersion::Fmi3 => quote! {
-            #[no_mangle]
-            #[allow(non_snake_case)]
-            pub extern "C" fn fmi3EnterInitializationMode(
+            #attributes
+            pub unsafe extern "C" fn fmi3EnterInitializationMode(
                 instance_ptr: *mut ffi::c_void,
                 tolerance_defined: bool,
                 tolerance: f64,
@@ -320,6 +322,7 @@ fn impl_exit_initialization_mode(
     };
 
     let instance_tokens = get_instance(structure_name);
+    let attributes = exported_unsafe_function_attributes();
 
     let exit_code = catch_panic(
         quote! {
@@ -334,9 +337,8 @@ fn impl_exit_initialization_mode(
     );
 
     quote! {
-        #[no_mangle]
-        #[allow(non_snake_case)]
-        pub extern "C" fn #function_signature {
+        #attributes
+        pub unsafe extern "C" fn #function_signature {
             unsafe {
                 #instance_tokens;
 
@@ -357,13 +359,14 @@ pub fn impl_free_instance(fmi_version: FmiVersion, structure_name: &syn::Ident) 
         FmiVersion::Fmi3 => quote! { fmi3FreeInstance },
     };
 
+    let attributes = exported_unsafe_function_attributes();
+
     quote! {
-        #[no_mangle]
-        #[allow(non_snake_case)]
+        #attributes
         pub unsafe extern "C" fn #function_name(instance_ptr: *mut ffi::c_void) {
             if !instance_ptr.is_null() {
-                let _box = Box::from_raw(instance_ptr as *mut FmuInstance<#structure_name>);
-                // _box is dropped here and memory is deallocated
+                // The box is dropped here, and the memory is deallocated
+                drop(unsafe { Box::from_raw(instance_ptr.cast::<FmuInstance<#structure_name>>()) });
             }
         }
     }
@@ -381,30 +384,27 @@ pub fn impl_reset(
     };
 
     let instance_tokens = get_instance(structure_name);
+    let attributes = exported_unsafe_function_attributes();
 
     let fmu_info_clone_tokens = if let Some(field_name) = &fmu_info_field_name {
-        quote! {let fmu_info = instance.#field_name.clone() }
+        quote! { let fmu_info = instance.#field_name.clone(); }
     } else {
         quote! {}
     };
 
     let fmu_info_set_tokens = if let Some(field_name) = &fmu_info_field_name {
-        quote! {
-            instance.#field_name = fmu_info
-        }
+        quote! { instance.#field_name = fmu_info; }
     } else {
         quote! {}
     };
 
     let reset_code = catch_panic(
         quote! {
-            #fmu_info_clone_tokens;
+            #fmu_info_clone_tokens
 
-            let new_structure = #structure_name::default();
+            *instance = #structure_name::default();
 
-            *instance = new_structure;
-
-            #fmu_info_set_tokens;
+            #fmu_info_set_tokens
 
             FmiStatus::Ok
         },
@@ -412,18 +412,19 @@ pub fn impl_reset(
     );
 
     quote! {
-        #[no_mangle]
-        #[allow(non_snake_case)]
+        #attributes
         pub unsafe extern "C" fn #function_name(instance_ptr: *mut ffi::c_void) -> FmiStatus {
-            #instance_tokens;
+            unsafe {
+                #instance_tokens;
 
-            let status = #reset_code;
+                let status = #reset_code;
 
-            // The experiment setup and time belong to a single simulation run, and must be given
-            // again by the importer before the next run
-            fmu_instance.reset_simulation_run();
+                // The experiment setup and time belong to a single simulation run, and must be
+                // given again by the importer before the next run
+                fmu_instance.reset_simulation_run();
 
-            status
+                status
+            }
         }
     }
 }

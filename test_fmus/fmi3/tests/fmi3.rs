@@ -31,20 +31,22 @@ fn instantiate_raw(token: Option<&str>, event_mode_used: bool, early_return_allo
     let token = token.map(c_string);
     let resource_path = c_string("C:/temp/resources");
 
-    fmi3InstantiateCoSimulation(
-        name.as_ptr(),
-        token.as_ref().map_or(ptr::null(), |token| token.as_ptr()),
-        resource_path.as_ptr(),
-        false,
-        false,
-        event_mode_used,
-        early_return_allowed,
-        ptr::null(),
-        0,
-        ptr::null_mut(),
-        None,
-        None,
-    )
+    unsafe {
+        fmi3InstantiateCoSimulation(
+            name.as_ptr(),
+            token.as_ref().map_or(ptr::null(), |token| token.as_ptr()),
+            resource_path.as_ptr(),
+            false,
+            false,
+            event_mode_used,
+            early_return_allowed,
+            ptr::null(),
+            0,
+            ptr::null_mut(),
+            None,
+            None,
+        )
+    }
 }
 
 /// The output arguments of `fmi3DoStep`, together with the status
@@ -70,14 +72,16 @@ impl Instance {
 
     fn enter_initialization_mode(&self, start_time: f64, stop_time: Option<f64>, tolerance: Option<f64>) {
         assert_eq!(
-            fmi3EnterInitializationMode(
-                self.0,
-                tolerance.is_some(),
-                tolerance.unwrap_or(0.0),
-                start_time,
-                stop_time.is_some(),
-                stop_time.unwrap_or(0.0),
-            ),
+            unsafe {
+                fmi3EnterInitializationMode(
+                    self.0,
+                    tolerance.is_some(),
+                    tolerance.unwrap_or(0.0),
+                    start_time,
+                    stop_time.is_some(),
+                    stop_time.unwrap_or(0.0),
+                )
+            },
             FmiStatus::Ok
         );
     }
@@ -87,7 +91,7 @@ impl Instance {
     fn initialize(&self, start_time: f64, stop_time: Option<f64>, tolerance: Option<f64>) -> FmiStatus {
         self.enter_initialization_mode(start_time, stop_time, tolerance);
 
-        fmi3ExitInitializationMode(self.0)
+        unsafe { fmi3ExitInitializationMode(self.0) }
     }
 
     /// Calls `fmi3DoStep`, with the output arguments initialized to sentinel values, so that the
@@ -98,16 +102,18 @@ impl Instance {
         let mut early_return = true;
         let mut last_successful_time = f64::NAN;
 
-        let status = fmi3DoStep(
-            self.0,
-            current_time,
-            step_size,
-            true,
-            &mut event_handling_needed,
-            &mut terminate_simulation,
-            &mut early_return,
-            &mut last_successful_time,
-        );
+        let status = unsafe {
+            fmi3DoStep(
+                self.0,
+                current_time,
+                step_size,
+                true,
+                &mut event_handling_needed,
+                &mut terminate_simulation,
+                &mut early_return,
+                &mut last_successful_time,
+            )
+        };
 
         StepResult {
             status,
@@ -124,43 +130,43 @@ impl Instance {
 
     fn get_float64(&self, name: &str) -> f64 {
         let mut value = 0.0;
-        assert_eq!(fmi3GetFloat64(self.0, &vr(name), 1, &mut value, 1), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi3GetFloat64(self.0, &vr(name), 1, &mut value, 1) }, FmiStatus::Ok);
         value
     }
 
     fn set_float64(&self, name: &str, value: f64) {
-        assert_eq!(fmi3SetFloat64(self.0, &vr(name), 1, &value, 1), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi3SetFloat64(self.0, &vr(name), 1, &value, 1) }, FmiStatus::Ok);
     }
 
     fn get_int32(&self, name: &str) -> i32 {
         let mut value = 0;
-        assert_eq!(fmi3GetInt32(self.0, &vr(name), 1, &mut value, 1), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi3GetInt32(self.0, &vr(name), 1, &mut value, 1) }, FmiStatus::Ok);
         value
     }
 
     fn set_int32(&self, name: &str, value: i32) {
-        assert_eq!(fmi3SetInt32(self.0, &vr(name), 1, &value, 1), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi3SetInt32(self.0, &vr(name), 1, &value, 1) }, FmiStatus::Ok);
     }
 
     fn get_boolean(&self, name: &str) -> bool {
         let mut value = false;
-        assert_eq!(fmi3GetBoolean(self.0, &vr(name), 1, &mut value, 1), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi3GetBoolean(self.0, &vr(name), 1, &mut value, 1) }, FmiStatus::Ok);
         value
     }
 
     fn set_boolean(&self, name: &str, value: bool) {
-        assert_eq!(fmi3SetBoolean(self.0, &vr(name), 1, &value, 1), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi3SetBoolean(self.0, &vr(name), 1, &value, 1) }, FmiStatus::Ok);
     }
 
     fn get_string(&self, name: &str) -> String {
         let mut value: *const c_char = ptr::null();
-        assert_eq!(fmi3GetString(self.0, &vr(name), 1, &mut value, 1), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi3GetString(self.0, &vr(name), 1, &mut value, 1) }, FmiStatus::Ok);
         unsafe { CStr::from_ptr(value) }.to_str().unwrap().to_string()
     }
 
     fn set_string(&self, name: &str, value: &str) {
         let value = c_string(value);
-        assert_eq!(fmi3SetString(self.0, &vr(name), 1, &value.as_ptr(), 1), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi3SetString(self.0, &vr(name), 1, &value.as_ptr(), 1) }, FmiStatus::Ok);
     }
 
     /// The value of the independent variable, time
@@ -255,13 +261,13 @@ fn several_values_in_one_call() {
 
     let value_references = [vr("gain"), vr("input")];
     assert_eq!(
-        fmi3SetFloat64(instance.0, value_references.as_ptr(), 2, [3.0, 4.0].as_ptr(), 2),
+        unsafe { fmi3SetFloat64(instance.0, value_references.as_ptr(), 2, [3.0, 4.0].as_ptr(), 2) },
         FmiStatus::Ok
     );
 
     let mut values = [0.0; 2];
     assert_eq!(
-        fmi3GetFloat64(instance.0, value_references.as_ptr(), 2, values.as_mut_ptr(), 2),
+        unsafe { fmi3GetFloat64(instance.0, value_references.as_ptr(), 2, values.as_mut_ptr(), 2) },
         FmiStatus::Ok
     );
     assert_eq!(values, [3.0, 4.0]);
@@ -275,15 +281,15 @@ fn n_values_must_match_n_value_references() {
 
     // Too small would mean reading or writing past the end of the importer's array
     assert_eq!(
-        fmi3GetFloat64(instance.0, value_references.as_ptr(), 2, values.as_mut_ptr(), 1),
+        unsafe { fmi3GetFloat64(instance.0, value_references.as_ptr(), 2, values.as_mut_ptr(), 1) },
         FmiStatus::Error
     );
     assert_eq!(
-        fmi3SetFloat64(instance.0, value_references.as_ptr(), 2, values.as_ptr(), 1),
+        unsafe { fmi3SetFloat64(instance.0, value_references.as_ptr(), 2, values.as_ptr(), 1) },
         FmiStatus::Error
     );
     assert_eq!(
-        fmi3GetFloat64(instance.0, value_references.as_ptr(), 1, values.as_mut_ptr(), 2),
+        unsafe { fmi3GetFloat64(instance.0, value_references.as_ptr(), 1, values.as_mut_ptr(), 2) },
         FmiStatus::Error
     );
 }
@@ -294,9 +300,9 @@ fn unknown_value_reference_gives_error() {
     let mut value = 0.0;
 
     // Value reference of a variable with another type
-    assert_eq!(fmi3GetFloat64(instance.0, &vr("steps"), 1, &mut value, 1), FmiStatus::Error);
-    assert_eq!(fmi3GetFloat64(instance.0, &1000, 1, &mut value, 1), FmiStatus::Error);
-    assert_eq!(fmi3SetFloat64(instance.0, &1000, 1, &value, 1), FmiStatus::Error);
+    assert_eq!(unsafe { fmi3GetFloat64(instance.0, &vr("steps"), 1, &mut value, 1) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi3GetFloat64(instance.0, &1000, 1, &mut value, 1) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi3SetFloat64(instance.0, &1000, 1, &value, 1) }, FmiStatus::Error);
 }
 
 #[test]
@@ -304,12 +310,12 @@ fn null_arrays_give_error_unless_empty() {
     let instance = Instance::new();
     let mut value = 0.0;
 
-    assert_eq!(fmi3GetFloat64(instance.0, ptr::null(), 1, &mut value, 1), FmiStatus::Error);
-    assert_eq!(fmi3GetFloat64(instance.0, &vr("gain"), 1, ptr::null_mut(), 1), FmiStatus::Error);
-    assert_eq!(fmi3SetFloat64(instance.0, ptr::null(), 1, &value, 1), FmiStatus::Error);
+    assert_eq!(unsafe { fmi3GetFloat64(instance.0, ptr::null(), 1, &mut value, 1) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi3GetFloat64(instance.0, &vr("gain"), 1, ptr::null_mut(), 1) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi3SetFloat64(instance.0, ptr::null(), 1, &value, 1) }, FmiStatus::Error);
 
-    assert_eq!(fmi3GetFloat64(instance.0, ptr::null(), 0, ptr::null_mut(), 0), FmiStatus::Ok);
-    assert_eq!(fmi3SetFloat64(instance.0, ptr::null(), 0, ptr::null(), 0), FmiStatus::Ok);
+    assert_eq!(unsafe { fmi3GetFloat64(instance.0, ptr::null(), 0, ptr::null_mut(), 0) }, FmiStatus::Ok);
+    assert_eq!(unsafe { fmi3SetFloat64(instance.0, ptr::null(), 0, ptr::null(), 0) }, FmiStatus::Ok);
 }
 
 // ------------------------------- Time variable ---------------------------------------------------
@@ -322,7 +328,7 @@ fn time_variable() {
 
     instance.enter_initialization_mode(2.0, None, None);
     assert_eq!(instance.time(), 2.0, "in initialization mode");
-    assert_eq!(fmi3ExitInitializationMode(instance.0), FmiStatus::Ok);
+    assert_eq!(unsafe { fmi3ExitInitializationMode(instance.0) }, FmiStatus::Ok);
 
     assert_eq!(instance.do_step(2.0, 0.5), ok_step(2.5));
     assert_eq!(instance.time(), 2.5, "after a step");
@@ -332,7 +338,7 @@ fn time_variable() {
 fn time_variable_can_not_be_set() {
     let instance = Instance::new();
 
-    assert_eq!(fmi3SetFloat64(instance.0, &vr("time"), 1, &5.0, 1), FmiStatus::Error);
+    assert_eq!(unsafe { fmi3SetFloat64(instance.0, &vr("time"), 1, &5.0, 1) }, FmiStatus::Error);
     assert_eq!(instance.time(), 0.0);
 }
 
@@ -416,7 +422,7 @@ fn null_output_arguments_give_error() {
 
     for (event, terminate, early_return, last_time) in calls {
         assert_eq!(
-            fmi3DoStep(instance.0, 0.0, 0.1, true, event, terminate, early_return, last_time),
+            unsafe { fmi3DoStep(instance.0, 0.0, 0.1, true, event, terminate, early_return, last_time) },
             FmiStatus::Error
         );
     }
@@ -536,15 +542,15 @@ fn null_instance_gives_error() {
     let mut real = 0.0;
     let mut flag = false;
 
-    assert_eq!(fmi3EnterInitializationMode(null, false, 0.0, 0.0, false, 0.0), FmiStatus::Error);
-    assert_eq!(fmi3ExitInitializationMode(null), FmiStatus::Error);
+    assert_eq!(unsafe { fmi3EnterInitializationMode(null, false, 0.0, 0.0, false, 0.0) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi3ExitInitializationMode(null) }, FmiStatus::Error);
     assert_eq!(
-        fmi3DoStep(null, 0.0, 0.1, true, &mut flag, &mut flag, &mut flag, &mut real),
+        unsafe { fmi3DoStep(null, 0.0, 0.1, true, &mut flag, &mut flag, &mut flag, &mut real) },
         FmiStatus::Error
     );
-    assert_eq!(fmi3GetFloat64(null, &vr("gain"), 1, &mut real, 1), FmiStatus::Error);
-    assert_eq!(fmi3SetFloat64(null, &vr("gain"), 1, &real, 1), FmiStatus::Error);
-    assert_eq!(fmi3GetBoolean(null, &vr("fail_initialization"), 1, &mut flag, 1), FmiStatus::Error);
+    assert_eq!(unsafe { fmi3GetFloat64(null, &vr("gain"), 1, &mut real, 1) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi3SetFloat64(null, &vr("gain"), 1, &real, 1) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi3GetBoolean(null, &vr("fail_initialization"), 1, &mut flag, 1) }, FmiStatus::Error);
     assert_eq!(unsafe { fmi3Reset(null) }, FmiStatus::Error);
 
     // Must not crash

@@ -58,14 +58,14 @@ impl FmiVersion {
         fmi_version
     }
 
-    pub fn to_function_string(&self) -> String {
+    pub fn to_function_string(self) -> String {
         match self {
             Self::Fmi2 => "fmi2".to_string(),
             Self::Fmi3 => "fmi3".to_string(),
         }
     }
 
-    pub fn to_model_description_string(&self) -> String {
+    pub fn to_model_description_string(self) -> String {
         match self {
             Self::Fmi2 => "2.0".to_string(),
             Self::Fmi3 => "3.0".to_string(),
@@ -79,15 +79,15 @@ impl FmiVersion {
         };
     
         let fmi_version_token = match self {
-            FmiVersion::Fmi2 => quote! { "2.0\0" },
-            FmiVersion::Fmi3 => quote! { "3.0\0" },
+            FmiVersion::Fmi2 => quote! { c"2.0" },
+            FmiVersion::Fmi3 => quote! { c"3.0" },
         };
     
         let version_tokens =  quote! {
             #[no_mangle]
             #[allow(non_snake_case)]
             pub extern "C" fn #function_name() -> *const ffi::c_char {
-                #fmi_version_token.as_ptr() as *const ffi::c_char
+                #fmi_version_token.as_ptr()
             }
         };
     
@@ -96,7 +96,7 @@ impl FmiVersion {
                 #[no_mangle]
                 #[allow(non_snake_case)]
                 pub extern "C" fn fmi2GetTypesPlatform() -> *const ffi::c_char {
-                    "default\0".as_ptr() as *const ffi::c_char
+                    c"default".as_ptr()
                 }
             }
         } else {

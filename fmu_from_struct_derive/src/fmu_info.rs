@@ -1,4 +1,3 @@
-use syn;
 
 /// Function that searches the fields of the struct and looks for a Option<FmuInfo> field.
 pub fn search_for_fmu_info_field_name(input: &syn::DeriveInput) -> Option<syn::Ident>{
@@ -19,7 +18,7 @@ pub fn search_for_fmu_info_field_name(input: &syn::DeriveInput) -> Option<syn::I
                                 let segment = &segments[0];
 
                                 if segment.ident == "FmuInfo" {
-                                    println!("Info: found FmuInfo field: {}", field.ident.as_ref().unwrap().to_string());
+                                    println!("Info: found FmuInfo field: {}", field.ident.as_ref().unwrap());
                                     return Some(field.ident.clone().unwrap());
                                 }
                             },

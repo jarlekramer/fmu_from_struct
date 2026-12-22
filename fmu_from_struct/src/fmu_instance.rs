@@ -67,7 +67,11 @@ impl<T> FmuInstance<T> {
             return false;
         }
 
-        if !(communication_step_size > 0.0) || !current_communication_point.is_finite() {
+        // NaN is checked explicitly, as it fails all comparisons
+        if communication_step_size.is_nan()
+            || communication_step_size <= 0.0
+            || !current_communication_point.is_finite()
+        {
             return false;
         }
 

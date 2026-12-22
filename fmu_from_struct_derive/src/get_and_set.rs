@@ -1,11 +1,10 @@
 //! Implements the getters and setters for the variables in the FMI standard
 
 use proc_macro2::TokenStream as TokenStream2;
-use proc_macro2;
 
 use quote::quote;
-use syn;
 
+use crate::exported_unsafe_function_attributes;
 use super::field_information::FieldInformation;
 use super::fmi_version::FmiVersion;
 use super::model_management::get_instance;
@@ -43,25 +42,16 @@ pub fn impl_set_functions(fmi_version: FmiVersion, name: &syn::Ident, fields: &[
 
 /// Defines the rust types that should get getters and setters, based on the FMI version
 fn get_rust_types(fmi_version: FmiVersion) -> Vec<syn::Ident> {
-    let mut rust_types: Vec<syn::Ident> = Vec::new();
-
-    rust_types.push(syn::Ident::new("f64",  proc_macro2::Span::call_site()));
-    rust_types.push(syn::Ident::new("bool", proc_macro2::Span::call_site()));
-    rust_types.push(syn::Ident::new("i32",  proc_macro2::Span::call_site()));
-    rust_types.push(syn::Ident::new("String", proc_macro2::Span::call_site()));
+    let mut type_names = vec!["f64", "bool", "i32", "String"];
 
     if let FmiVersion::Fmi3 = fmi_version {
-        rust_types.push(syn::Ident::new("f32", proc_macro2::Span::call_site()));
-        rust_types.push(syn::Ident::new("i8",  proc_macro2::Span::call_site()));
-        rust_types.push(syn::Ident::new("i16", proc_macro2::Span::call_site()));
-        rust_types.push(syn::Ident::new("i64", proc_macro2::Span::call_site()));
-        rust_types.push(syn::Ident::new("u8",  proc_macro2::Span::call_site()));
-        rust_types.push(syn::Ident::new("u16", proc_macro2::Span::call_site()));
-        rust_types.push(syn::Ident::new("u32", proc_macro2::Span::call_site()));
-        rust_types.push(syn::Ident::new("u64", proc_macro2::Span::call_site()));
+        type_names.extend(["f32", "i8", "i16", "i64", "u8", "u16", "u32", "u64"]);
     }
 
-    rust_types
+    type_names
+        .into_iter()
+        .map(|type_name| syn::Ident::new(type_name, proc_macro2::Span::call_site()))
+        .collect()
 }
 
 
@@ -116,11 +106,12 @@ fn function_signature(
         }
     };
 
+    let attributes = exported_unsafe_function_attributes();
+
     match fmi_version {
         FmiVersion::Fmi2 => quote! {
-            #[no_mangle]
-            #[allow(non_snake_case)]
-            pub extern "C" fn #function_name(
+            #attributes
+            pub unsafe extern "C" fn #function_name(
                 instance_ptr: *mut ffi::c_void,
                 value_references: *const u32,
                 n_value_references: usize,
@@ -128,9 +119,8 @@ fn function_signature(
             ) -> FmiStatus
         },
         FmiVersion::Fmi3 => quote! {
-            #[no_mangle]
-            #[allow(non_snake_case)]
-            pub extern "C" fn #function_name(
+            #attributes
+            pub unsafe extern "C" fn #function_name(
                 instance_ptr: *mut ffi::c_void,
                 value_references: *const u32,
                 n_value_references: usize,
@@ -141,6 +131,21 @@ fn function_signature(
     }
 }
 
+
+/// Generates the body of a getter or setter for a type without any variables. It always returns
+/// `FmiStatus::Error`, and marks the arguments as used.
+fn no_variables_body(fmi_version: FmiVersion) -> TokenStream2 {
+    let n_values_tokens = match fmi_version {
+        FmiVersion::Fmi2 => quote! {},
+        FmiVersion::Fmi3 => quote! { , n_values },
+    };
+
+    quote! {
+        let _ = (instance_ptr, value_references, n_value_references, values #n_values_tokens);
+
+        FmiStatus::Error
+    }
+}
 
 /// Generates code that checks the array arguments of the getter and setter functions, and returns
 /// `FmiStatus::Error` if they are invalid:
@@ -193,27 +198,39 @@ fn impl_get_function(
     let has_time_variable = fmi_version == FmiVersion::Fmi3 && field_type == "f64";
 
     if filtered_fields.is_empty() && !has_time_variable {
+        let body = no_variables_body(fmi_version);
+
         quote! {
             #function_signature {
-                FmiStatus::Error
+                #body
             }
         }
     } else {
-        let field_names = filtered_fields.iter().map(|field| &field.name);
         let field_value_references = filtered_fields.iter().map(|field| field.value_reference);
 
         let is_string = field_type == "String";
+
+        // Strings are only borrowed, as they are copied into a C string anyway. The other types
+        // are `Copy`.
+        let field_values = filtered_fields.iter().map(|field| {
+            let name = &field.name;
+
+            if is_string {
+                quote! { instance.#name.as_str() }
+            } else {
+                quote! { instance.#name }
+            }
+        });
 
         let get_value_at_index = match field_type.to_string().as_str() {
             "String" => {
                 quote! {
                     // Strings with interior null bytes can not be represented as C strings
-                    let c_string = match ffi::CString::new(value) {
-                        Ok(c_string) => c_string,
-                        Err(_) => return FmiStatus::Error,
+                    let Ok(c_string) = ffi::CString::new(value) else {
+                        return FmiStatus::Error;
                     };
 
-                    *values.offset(i as isize) = c_string.as_ptr();
+                    *values.add(i) = c_string.as_ptr();
 
                     // The string buffer owns the memory, so the pointer stays valid until the
                     // buffer is cleared
@@ -222,16 +239,12 @@ fn impl_get_function(
             },
             "bool" if fmi_version == FmiVersion::Fmi2 => {
                 quote! {
-                    *values.offset(i as isize) = if value {
-                        1
-                    } else {
-                        0
-                    };
+                    *values.add(i) = i32::from(value);
                 }
             },
             _ => {
                 quote! {
-                    *values.offset(i as isize) = value;
+                    *values.add(i) = value;
                 }
             }
         };
@@ -274,13 +287,13 @@ fn impl_get_function(
                     #unused_instance_tokens
 
                     for i in 0..n_value_references {
-                        let input_value_reference = *value_references.offset(i as isize) as usize;
+                        let input_value_reference = *value_references.add(i) as usize;
 
                         match input_value_reference {
                             #time_variable_tokens
                             #(
                                 #field_value_references => {
-                                    let value = instance.#field_names.clone();
+                                    let value = #field_values;
 
                                     #get_value_at_index
                                 }
@@ -318,9 +331,11 @@ fn impl_set_function(
     let check_array_tokens = check_array_arguments(fmi_version);
 
     if filtered_fields.is_empty() {
+        let body = no_variables_body(fmi_version);
+
         quote! {
             #function_signature {
-                FmiStatus::Error
+                #body
             }
         }
     } else {
@@ -330,27 +345,23 @@ fn impl_set_function(
         let set_value_at_index = match field_type.to_string().as_str() {
             "String" => {
                 quote! {
-                    let c_str_ptr = *values.offset(i as isize);
+                    let c_str_ptr = *values.add(i);
 
                     if c_str_ptr.is_null() {
                         return FmiStatus::Error;
                     }
 
-                    let c_str: &ffi::CStr = ffi::CStr::from_ptr(c_str_ptr);
-
-                    let rust_string: String = c_str.to_string_lossy().into_owned();
-                
-                    let value = rust_string
+                    let value: String = ffi::CStr::from_ptr(c_str_ptr).to_string_lossy().into_owned();
                 }
             },
             "bool" if fmi_version == FmiVersion::Fmi2 => {
                 quote! {
-                    let value = *values.offset(i as isize) != 0;
+                    let value = *values.add(i) != 0;
                 }
             },
             _ => {
                 quote! {
-                    let value = *values.offset(i as isize)                    
+                    let value = *values.add(i);
                 }
             }
         };
@@ -363,14 +374,14 @@ fn impl_set_function(
                     #check_array_tokens
 
                     for i in 0..n_value_references {
-                        let input_value_reference = *value_references.offset(i as isize) as usize;
+                        let input_value_reference = *value_references.add(i) as usize;
 
                         match input_value_reference {
                             #(
                                 #field_value_references => {
-                                    #set_value_at_index;
+                                    #set_value_at_index
 
-                                    instance.#field_names = value;                               
+                                    instance.#field_names = value;
                                 }
                             )*
                             _ => return FmiStatus::Error,

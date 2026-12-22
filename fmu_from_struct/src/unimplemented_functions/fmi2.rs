@@ -94,7 +94,7 @@ pub extern "C" fn fmi2GetIntegerStatus(
 
 #[no_mangle]
 #[allow(non_snake_case)]
-pub unsafe extern "C" fn fmi2GetStringStatus(
+pub extern "C" fn fmi2GetStringStatus(
     _instance: *mut ffi::c_void,
     _status_kind: i32, // fmi2StatusKind, as an integer to avoid undefined behaviour for invalid values
     _value: *mut *const ffi::c_char,

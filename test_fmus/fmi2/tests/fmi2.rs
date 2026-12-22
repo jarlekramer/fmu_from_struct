@@ -38,15 +38,17 @@ fn instantiate_raw(fmu_type: i32, guid: Option<&str>) -> *mut c_void {
     let guid = guid.map(c_string);
     let resource_path = c_string("file:///C:/temp/resources");
 
-    fmi2Instantiate(
-        name.as_ptr(),
-        fmu_type,
-        guid.as_ref().map_or(ptr::null(), |guid| guid.as_ptr()),
-        resource_path.as_ptr(),
-        ptr::null(),
-        0,
-        0,
-    )
+    unsafe {
+        fmi2Instantiate(
+            name.as_ptr(),
+            fmu_type,
+            guid.as_ref().map_or(ptr::null(), |guid| guid.as_ptr()),
+            resource_path.as_ptr(),
+            ptr::null(),
+            0,
+            0,
+        )
+    }
 }
 
 /// An instance of the test model, freed when dropped
@@ -64,23 +66,25 @@ impl Instance {
     /// Returns the status of `fmi2ExitInitializationMode`.
     fn initialize(&self, start_time: f64, stop_time: Option<f64>, tolerance: Option<f64>) -> FmiStatus {
         assert_eq!(
-            fmi2SetupExperiment(
-                self.0,
-                tolerance.is_some() as i32,
-                tolerance.unwrap_or(0.0),
-                start_time,
-                stop_time.is_some() as i32,
-                stop_time.unwrap_or(0.0),
-            ),
+            unsafe {
+                fmi2SetupExperiment(
+                    self.0,
+                    tolerance.is_some() as i32,
+                    tolerance.unwrap_or(0.0),
+                    start_time,
+                    stop_time.is_some() as i32,
+                    stop_time.unwrap_or(0.0),
+                )
+            },
             FmiStatus::Ok
         );
-        assert_eq!(fmi2EnterInitializationMode(self.0), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi2EnterInitializationMode(self.0) }, FmiStatus::Ok);
 
-        fmi2ExitInitializationMode(self.0)
+        unsafe { fmi2ExitInitializationMode(self.0) }
     }
 
     fn do_step(&self, current_time: f64, step_size: f64) -> FmiStatus {
-        fmi2DoStep(self.0, current_time, step_size, 1)
+        unsafe { fmi2DoStep(self.0, current_time, step_size, 1) }
     }
 
     fn reset(&self) -> FmiStatus {
@@ -89,50 +93,50 @@ impl Instance {
 
     fn get_real(&self, name: &str) -> f64 {
         let mut value = 0.0;
-        assert_eq!(fmi2GetReal(self.0, &vr(name), 1, &mut value), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi2GetReal(self.0, &vr(name), 1, &mut value) }, FmiStatus::Ok);
         value
     }
 
     fn set_real(&self, name: &str, value: f64) {
-        assert_eq!(fmi2SetReal(self.0, &vr(name), 1, &value), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi2SetReal(self.0, &vr(name), 1, &value) }, FmiStatus::Ok);
     }
 
     fn get_integer(&self, name: &str) -> i32 {
         let mut value = 0;
-        assert_eq!(fmi2GetInteger(self.0, &vr(name), 1, &mut value), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi2GetInteger(self.0, &vr(name), 1, &mut value) }, FmiStatus::Ok);
         value
     }
 
     fn set_integer(&self, name: &str, value: i32) {
-        assert_eq!(fmi2SetInteger(self.0, &vr(name), 1, &value), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi2SetInteger(self.0, &vr(name), 1, &value) }, FmiStatus::Ok);
     }
 
     fn get_boolean(&self, name: &str) -> bool {
         let mut value = 7;
-        assert_eq!(fmi2GetBoolean(self.0, &vr(name), 1, &mut value), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi2GetBoolean(self.0, &vr(name), 1, &mut value) }, FmiStatus::Ok);
         assert!(value == 0 || value == 1, "fmi2Boolean must be 0 or 1, got {}", value);
         value == 1
     }
 
     fn set_boolean(&self, name: &str, value: bool) {
-        assert_eq!(fmi2SetBoolean(self.0, &vr(name), 1, &(value as i32)), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi2SetBoolean(self.0, &vr(name), 1, &(value as i32)) }, FmiStatus::Ok);
     }
 
     fn get_string(&self, name: &str) -> String {
         let mut value: *const c_char = ptr::null();
-        assert_eq!(fmi2GetString(self.0, &vr(name), 1, &mut value), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi2GetString(self.0, &vr(name), 1, &mut value) }, FmiStatus::Ok);
         unsafe { CStr::from_ptr(value) }.to_str().unwrap().to_string()
     }
 
     fn set_string(&self, name: &str, value: &str) {
         let value = c_string(value);
-        assert_eq!(fmi2SetString(self.0, &vr(name), 1, &value.as_ptr()), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi2SetString(self.0, &vr(name), 1, &value.as_ptr()) }, FmiStatus::Ok);
     }
 
     fn last_successful_time(&self) -> f64 {
         let mut value = f64::NAN;
         assert_eq!(
-            fmi2GetRealStatus(self.0, FMI2_LAST_SUCCESSFUL_TIME, &mut value),
+            unsafe { fmi2GetRealStatus(self.0, FMI2_LAST_SUCCESSFUL_TIME, &mut value) },
             FmiStatus::Ok
         );
         value
@@ -140,7 +144,7 @@ impl Instance {
 
     fn terminated(&self) -> bool {
         let mut value = 7;
-        assert_eq!(fmi2GetBooleanStatus(self.0, FMI2_TERMINATED, &mut value), FmiStatus::Ok);
+        assert_eq!(unsafe { fmi2GetBooleanStatus(self.0, FMI2_TERMINATED, &mut value) }, FmiStatus::Ok);
         value == 1
     }
 }
@@ -204,10 +208,10 @@ fn several_values_in_one_call() {
     let instance = Instance::new();
 
     let value_references = [vr("gain"), vr("input")];
-    assert_eq!(fmi2SetReal(instance.0, value_references.as_ptr(), 2, [3.0, 4.0].as_ptr()), FmiStatus::Ok);
+    assert_eq!(unsafe { fmi2SetReal(instance.0, value_references.as_ptr(), 2, [3.0, 4.0].as_ptr()) }, FmiStatus::Ok);
 
     let mut values = [0.0; 2];
-    assert_eq!(fmi2GetReal(instance.0, value_references.as_ptr(), 2, values.as_mut_ptr()), FmiStatus::Ok);
+    assert_eq!(unsafe { fmi2GetReal(instance.0, value_references.as_ptr(), 2, values.as_mut_ptr()) }, FmiStatus::Ok);
     assert_eq!(values, [3.0, 4.0]);
 }
 
@@ -217,9 +221,9 @@ fn unknown_value_reference_gives_error() {
     let mut value = 0.0;
 
     // Value reference of a variable with another type
-    assert_eq!(fmi2GetReal(instance.0, &vr("steps"), 1, &mut value), FmiStatus::Error);
-    assert_eq!(fmi2GetReal(instance.0, &1000, 1, &mut value), FmiStatus::Error);
-    assert_eq!(fmi2SetReal(instance.0, &1000, 1, &value), FmiStatus::Error);
+    assert_eq!(unsafe { fmi2GetReal(instance.0, &vr("steps"), 1, &mut value) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2GetReal(instance.0, &1000, 1, &mut value) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2SetReal(instance.0, &1000, 1, &value) }, FmiStatus::Error);
 }
 
 #[test]
@@ -227,13 +231,13 @@ fn null_arrays_give_error_unless_empty() {
     let instance = Instance::new();
     let mut value = 0.0;
 
-    assert_eq!(fmi2GetReal(instance.0, ptr::null(), 1, &mut value), FmiStatus::Error);
-    assert_eq!(fmi2GetReal(instance.0, &vr("gain"), 1, ptr::null_mut()), FmiStatus::Error);
-    assert_eq!(fmi2SetReal(instance.0, ptr::null(), 1, &value), FmiStatus::Error);
-    assert_eq!(fmi2SetReal(instance.0, &vr("gain"), 1, ptr::null()), FmiStatus::Error);
+    assert_eq!(unsafe { fmi2GetReal(instance.0, ptr::null(), 1, &mut value) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2GetReal(instance.0, &vr("gain"), 1, ptr::null_mut()) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2SetReal(instance.0, ptr::null(), 1, &value) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2SetReal(instance.0, &vr("gain"), 1, ptr::null()) }, FmiStatus::Error);
 
-    assert_eq!(fmi2GetReal(instance.0, ptr::null(), 0, ptr::null_mut()), FmiStatus::Ok);
-    assert_eq!(fmi2SetReal(instance.0, ptr::null(), 0, ptr::null()), FmiStatus::Ok);
+    assert_eq!(unsafe { fmi2GetReal(instance.0, ptr::null(), 0, ptr::null_mut()) }, FmiStatus::Ok);
+    assert_eq!(unsafe { fmi2SetReal(instance.0, ptr::null(), 0, ptr::null()) }, FmiStatus::Ok);
 }
 
 #[test]
@@ -241,7 +245,7 @@ fn null_string_value_gives_error() {
     let instance = Instance::new();
     let value: *const c_char = ptr::null();
 
-    assert_eq!(fmi2SetString(instance.0, &vr("label"), 1, &value), FmiStatus::Error);
+    assert_eq!(unsafe { fmi2SetString(instance.0, &vr("label"), 1, &value) }, FmiStatus::Error);
 }
 
 // ------------------------------- Experiment setup and initialization -----------------------------
@@ -395,9 +399,9 @@ fn status_that_is_not_provided_gives_discard() {
     let mut boolean = 0;
     let mut status = FmiStatus::Ok;
 
-    assert_eq!(fmi2GetRealStatus(instance.0, FMI2_DO_STEP_STATUS, &mut real), FmiStatus::Discard);
-    assert_eq!(fmi2GetRealStatus(instance.0, 99, &mut real), FmiStatus::Discard);
-    assert_eq!(fmi2GetBooleanStatus(instance.0, FMI2_DO_STEP_STATUS, &mut boolean), FmiStatus::Discard);
+    assert_eq!(unsafe { fmi2GetRealStatus(instance.0, FMI2_DO_STEP_STATUS, &mut real) }, FmiStatus::Discard);
+    assert_eq!(unsafe { fmi2GetRealStatus(instance.0, 99, &mut real) }, FmiStatus::Discard);
+    assert_eq!(unsafe { fmi2GetBooleanStatus(instance.0, FMI2_DO_STEP_STATUS, &mut boolean) }, FmiStatus::Discard);
     assert_eq!(fmi2GetStatus(instance.0, FMI2_DO_STEP_STATUS, &mut status), FmiStatus::Discard);
 }
 
@@ -405,8 +409,8 @@ fn status_that_is_not_provided_gives_discard() {
 fn status_functions_with_null_value_give_error() {
     let instance = Instance::new();
 
-    assert_eq!(fmi2GetRealStatus(instance.0, FMI2_LAST_SUCCESSFUL_TIME, ptr::null_mut()), FmiStatus::Error);
-    assert_eq!(fmi2GetBooleanStatus(instance.0, FMI2_TERMINATED, ptr::null_mut()), FmiStatus::Error);
+    assert_eq!(unsafe { fmi2GetRealStatus(instance.0, FMI2_LAST_SUCCESSFUL_TIME, ptr::null_mut()) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2GetBooleanStatus(instance.0, FMI2_TERMINATED, ptr::null_mut()) }, FmiStatus::Error);
 }
 
 // ------------------------------- Reset -----------------------------------------------------------
@@ -440,15 +444,15 @@ fn null_instance_gives_error() {
     let mut real = 0.0;
     let mut integer = 0;
 
-    assert_eq!(fmi2SetupExperiment(null, 0, 0.0, 0.0, 0, 0.0), FmiStatus::Error);
-    assert_eq!(fmi2EnterInitializationMode(null), FmiStatus::Error);
-    assert_eq!(fmi2ExitInitializationMode(null), FmiStatus::Error);
-    assert_eq!(fmi2DoStep(null, 0.0, 0.1, 1), FmiStatus::Error);
-    assert_eq!(fmi2GetReal(null, &vr("gain"), 1, &mut real), FmiStatus::Error);
-    assert_eq!(fmi2SetReal(null, &vr("gain"), 1, &real), FmiStatus::Error);
-    assert_eq!(fmi2GetInteger(null, &vr("steps"), 1, &mut integer), FmiStatus::Error);
-    assert_eq!(fmi2GetRealStatus(null, FMI2_LAST_SUCCESSFUL_TIME, &mut real), FmiStatus::Error);
-    assert_eq!(fmi2GetBooleanStatus(null, FMI2_TERMINATED, &mut integer), FmiStatus::Error);
+    assert_eq!(unsafe { fmi2SetupExperiment(null, 0, 0.0, 0.0, 0, 0.0) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2EnterInitializationMode(null) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2ExitInitializationMode(null) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2DoStep(null, 0.0, 0.1, 1) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2GetReal(null, &vr("gain"), 1, &mut real) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2SetReal(null, &vr("gain"), 1, &real) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2GetInteger(null, &vr("steps"), 1, &mut integer) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2GetRealStatus(null, FMI2_LAST_SUCCESSFUL_TIME, &mut real) }, FmiStatus::Error);
+    assert_eq!(unsafe { fmi2GetBooleanStatus(null, FMI2_TERMINATED, &mut integer) }, FmiStatus::Error);
     assert_eq!(unsafe { fmi2Reset(null) }, FmiStatus::Error);
 
     // Must not crash

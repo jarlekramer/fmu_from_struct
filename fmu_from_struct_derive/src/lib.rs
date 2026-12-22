@@ -1,6 +1,6 @@
 use proc_macro::TokenStream;
+use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn;
 
 mod model_description;
 mod field_information;
@@ -14,6 +14,22 @@ mod fmu_info;
 use field_information::FieldInformation;
 use fmi_version::FmiVersion;
 
+/// The attributes of all exported FMI functions that take pointer arguments. These functions are
+/// `unsafe`, as they dereference the pointers given by the importer, and the `# Safety` section
+/// documents what the caller must ensure.
+pub(crate) fn exported_unsafe_function_attributes() -> TokenStream2 {
+    quote! {
+        /// Part of the functional mockup interface, and meant to be called by an FMI importer.
+        ///
+        /// # Safety
+        ///
+        /// The pointer arguments must be valid as described in the FMI standard. In particular,
+        /// the instance pointer must be NULL or come from the instantiate function of this FMU,
+        /// and not be freed, and the arrays must have the lengths given by the other arguments.
+        #[no_mangle]
+        #[allow(non_snake_case)]
+    }
+}
 
 #[proc_macro_derive(Fmu, attributes(fmu_from_struct))]
 /// The function that implements the derive macro. It starts by passing the input token stream, 
