@@ -1,5 +1,15 @@
 # Change log fmu_from_struct
 
+## 0.4.0 - Unreleased
+
+### Breaking changes
+
+### New features
+
+### Bug fixes
+- FMI 3: `fmi3DoStep` returned `Ok` without writing its output arguments (`eventHandlingNeeded`, `terminateSimulation`, `earlyReturn` and `lastSuccessfulTime`), so importers that do not initialize them could read uninitialized memory. The outputs are now always written: the flags are `false` (events, termination and early return are not supported yet), and `lastSuccessfulTime` is the end of the step, or the start of the step if it failed. NULL output pointers give `Error`.
+- A NULL instance pointer gave undefined behaviour in all generated functions except `Reset` and `FreeInstance`. These functions (`DoStep`, `EnterInitializationMode`, `ExitInitializationMode` and all getters and setters) now return `Error` instead.
+
 ## 0.3.0 - 2026.11.01
 
 ### Breaking changes

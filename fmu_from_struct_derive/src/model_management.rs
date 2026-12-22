@@ -11,10 +11,15 @@ use syn;
 use crate::fmi_version::FmiVersion;
 use crate::field_information::FieldInformation;
 
-/// Generates code that gets the FMU instance wrapper, `fmu_instance`, and the user struct, 
-/// `instance`, from the instance pointer.
+/// Generates code that gets the FMU instance wrapper, `fmu_instance`, and the user struct,
+/// `instance`, from the instance pointer. Returns `FmiStatus::Error` from the surrounding function
+/// if the instance pointer is NULL, so it can only be used in functions that return `FmiStatus`.
 pub fn get_instance(structure_name: &syn::Ident) -> TokenStream2 {
     quote! {
+        if instance_ptr.is_null() {
+            return FmiStatus::Error;
+        }
+
         let fmu_instance: &mut FmuInstance<#structure_name> = 
             &mut *(instance_ptr as *mut FmuInstance<#structure_name>);
         let instance: &mut #structure_name = &mut fmu_instance.model
@@ -178,11 +183,15 @@ fn impl_enter_initialization_mode(fmi_version: FmiVersion) -> TokenStream2 {
         },
     };
 
-    // Returns code that currently does nothing...
+    // Returns code that currently does nothing, except checking the instance pointer...
     quote! {
         #[no_mangle]
         #[allow(non_snake_case)]
         pub extern "C" fn #function_signature {
+            if instance_ptr.is_null() {
+                return FmiStatus::Error;
+            }
+
             FmiStatus::Ok
         }
     }
@@ -291,13 +300,15 @@ pub fn impl_reset(
         #[no_mangle]
         #[allow(non_snake_case)]
         pub unsafe extern "C" fn #function_name(instance_ptr: *mut ffi::c_void) -> FmiStatus {
-            if instance_ptr.is_null() {
-                return FmiStatus::Error;
-            }
-
             #instance_tokens;
 
-            #reset_code
+            let status = #reset_code;
+
+            // The experiment setup and time belong to a single simulation run, and must be given
+            // again by the importer before the next run
+            fmu_instance.reset_simulation_run();
+
+            status
         }
     }
 }

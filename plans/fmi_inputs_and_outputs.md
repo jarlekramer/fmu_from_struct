@@ -1,0 +1,203 @@
+# Proper handling of FMI inputs and outputs
+
+Target version: 0.4.0 (breaking changes are accepted)
+
+## Background
+
+Several arguments to the generated FMI functions are currently ignored, and some output arguments
+are never written. This is mostly harmless in normal use, but it can matter for strict importers
+and for models that need the information. The update is triggered by a GitHub issue about
+`fmi3DoStep`, but it also covers other similar problems found when looking at all the generated
+functions.
+
+References used for this plan:
+- FMI 2.0.5 specification (PDF), sections 2.1.3, 2.1.6, 2.2.5, 4.2.2 and 4.2.3
+- FMI 3.0.2 specification, <https://fmi-standard.org/docs/3.0.2/>, sections 2.2.4, 2.3.1, 2.3.2,
+  2.4.6, 2.4.7.4 and 4.2.1
+
+### The GitHub issue
+
+`fmi3DoStep` returns `FmiStatus::Ok` without writing its four output arguments
+(`eventHandlingNeeded`, `terminateSimulation`, `earlyReturn` and `lastSuccessfulTime`). Importers
+that do not initialize these values may read uninitialized memory, and interpret it as an event, a
+termination request, an early return or a wrong time. The generator is
+`fmu_from_struct_derive/src/do_step.rs`.
+
+Expected behavior for an ordinary successful step: the three flags are `false`, and
+`lastSuccessfulTime = currentCommunicationPoint + communicationStepSize`. NULL output pointers
+should give `Error`.
+
+## Decisions
+
+- **`do_step` must return a result.** The `FmuFunctions::do_step` signature changes, so that every
+  model explicitly reports how the step went. This is preferred over an optional second method,
+  which would hide the feature.
+- **The experiment setup is passed to `exit_initialization_mode`** (option B in the discussion).
+  The values (`startTime`, `stopTime`, `tolerance`) are always stored in the internal
+  `FmuInstance` wrapper, as the generated code needs them to follow the standard. The user struct
+  only gets a copy as an argument to `exit_initialization_mode`, and it is up to the user to store
+  the values in their own fields if they are needed later. `FmuInfo` is not used for this, as it is
+  set at instantiation and kept across `Reset`, while the experiment values belong to a single
+  simulation run and must be forgotten on `Reset`.
+
+### Summary of the standard on the experiment setup
+
+- FMI 2 sends the values with `fmi2SetupExperiment` (after `fmi2Instantiate`, before
+  `fmi2EnterInitializationMode`). FMI 3 sends them as arguments to `fmi3EnterInitializationMode`.
+  After a reset, they are sent again before the next run.
+- `startTime` is binding: it is the initial value of the independent variable, and the first
+  `DoStep` must have `currentCommunicationPoint == startTime`.
+- `stopTime` is binding when defined: "if the environment tries to compute past stopTime the FMU
+  has to return Error".
+- `tolerance` is a suggestion for internal integrators. "An FMU for Co-Simulation might ignore this
+  argument."
+- `<DefaultExperiment>` in the model description is the opposite direction: suggested values from
+  the FMU to the importer, which "may ignore this information". Not part of this plan (see "Possible
+  later work").
+
+## Plan
+
+### Step 1: Fix the GitHub issue and store the simulation time
+
+Status: done. Verified manually with a ctypes script based on the issue (FMI 3) and a similar one for
+FMI 2. The automated tests are still to be written (see "Tests").
+
+- [x] Add fields to `FmuInstance`: `start_time: f64`, `stop_time: Option<f64>`,
+  `tolerance: Option<f64>` and `current_time: f64`. They are reset by `fmi*Reset`.
+- [x] `fmi3DoStep`: return `Error` if any of the output pointers are NULL. Always write the outputs
+  before returning:
+  - Successful step: `eventHandlingNeeded = false`, `earlyReturn = false`,
+    `terminateSimulation` according to the result from `do_step` (step 4, `false` until then),
+    `lastSuccessfulTime = currentCommunicationPoint + communicationStepSize`.
+  - Error or panic: flags set to `false` and `lastSuccessfulTime = currentCommunicationPoint`. The
+    standard says the outputs are undefined after `Error`, but writing them is safer.
+- [x] Add a NULL check of the instance pointer to the shared `get_instance` code, so that all
+  generated functions return `Error` (or do nothing, for functions without a status) instead of
+  dereferencing NULL. Currently only `Reset` and `FreeInstance` check it.
+
+### Step 2: Check the inputs
+
+- [ ] `fmi2Instantiate`: return NULL if `fmuType` is not `fmi2CoSimulation`.
+- [ ] `fmi2Instantiate` / `fmi3InstantiateCoSimulation`: return NULL if the `fmuGUID` /
+  `instantiationToken` does not match the one in the model description. The id is currently only
+  inserted into the XML string in `generate_model_description`, so it must also be returned from
+  there and put in the generated code as a constant. NULL is accepted, as some importers may pass
+  it. To decide: also accept a mismatch with a warning instead (not possible without logging)?
+- [ ] `fmi3InstantiateCoSimulation`: return NULL if `eventModeUsed` is `true`, as the model
+  description does not declare `hasEventMode`. `earlyReturnAllowed` can still be ignored, as the
+  FMU never returns early.
+- [ ] FMI 3 getters and setters: return `Error` if `nValues < nValueReferences`. All variables are
+  scalars, so they should be equal. Today, a too small `nValues` means writing past the end of the
+  importer's buffer.
+
+### Step 3: Experiment setup and time
+
+- [ ] Add a public `ExperimentSetup` struct in `fmu_from_struct`:
+  ```rust
+  pub struct ExperimentSetup {
+      pub start_time: f64,
+      pub stop_time: Option<f64>,
+      pub tolerance: Option<f64>,
+  }
+  ```
+- [ ] Move `fmi2SetupExperiment` from the unimplemented functions to the derive macro, and store
+  the values in `FmuInstance`.
+- [ ] Store the values from `fmi3EnterInitializationMode` in `FmuInstance`.
+- [ ] Set `current_time = start_time` when the setup is received.
+- [ ] Change the trait method to
+  `fn exit_initialization_mode(&mut self, experiment: &ExperimentSetup)` (default does nothing).
+- [ ] `DoStep` checks, both versions:
+  - `currentCommunicationPoint` must be equal to `current_time` (start time for the first step,
+    otherwise the end of the previous step). A small tolerance is needed for floating point
+    differences. To decide: `Error` on mismatch, or only use the importer's value? The standard
+    says the argument is there to handle a mismatch between the importer and the FMU.
+  - Return `Error` if `currentCommunicationPoint + communicationStepSize` is past a defined
+    `stop_time` (again with a small tolerance).
+  - Return `Error` if `communicationStepSize <= 0`.
+- [ ] Make the FMI 3 `time` variable (value reference 0) readable with `fmi3GetFloat64`. Setting it
+  must return `Error`.
+- [ ] FMI 2: implement `fmi2GetRealStatus(fmi2LastSuccessfulTime)` and
+  `fmi2GetBooleanStatus(fmi2Terminated)`, which are needed for the terminate request in step 4.
+  Other status kinds return `Discard`, as the standard requires for status that can not be
+  retrieved.
+
+### Step 4: `do_step` returns a result
+
+Proposed design (details to be decided):
+
+```rust
+pub enum StepOutcome {
+    /// The step was completed, and the simulation can continue
+    Continue,
+    /// The step was completed, but the model asks the importer to stop the simulation
+    Terminate,
+}
+
+pub trait FmuFunctions {
+    fn do_step(&mut self, current_time: f64, time_step: f64) -> Result<StepOutcome, FmuError>;
+
+    fn exit_initialization_mode(&mut self, experiment: &ExperimentSetup) -> Result<(), FmuError> {
+        Ok(())
+    }
+}
+```
+
+How the result is mapped to the FMI functions:
+
+| Result | FMI 2 | FMI 3 |
+|---|---|---|
+| `Ok(Continue)` | `fmi2OK` | `fmi3OK`, `terminateSimulation = false` |
+| `Ok(Terminate)` | `fmi2Discard`, `fmi2Terminated = true` and `fmi2LastSuccessfulTime` = end of step | `fmi3OK`, `terminateSimulation = true` |
+| `Err(_)` | `fmi2Error` | `fmi3Error` |
+| panic | `fmi2Error` | `fmi3Error` |
+
+`Discard` is not used for errors. In FMI 3 it means that the FMU is in the same state as before
+the call, which the macro can not guarantee for user code, and retrying is only possible with
+`GetFMUState`/`SetFMUState`, which are not implemented.
+
+- [ ] Add `StepOutcome` and an error type to `fmu_from_struct`, and add them to the prelude.
+- [ ] Change the `do_step` signature, and propagate the result in the generated `DoStep` functions.
+- [ ] Let `exit_initialization_mode` return a `Result` as well, so that a model can reject invalid
+  parameters or an experiment setup it can not handle (e.g., a stop time outside the valid range,
+  as suggested by the standard).
+- [ ] Update the spring example, the README and the CHANGELOG (migration notes for the new
+  signatures).
+
+Open questions for step 4:
+- Error type: a custom `FmuError` (e.g., with a message), or
+  `Box<dyn std::error::Error + Send + Sync>`, so that `?` works with any error? The message can not
+  be shown to the user until logging is supported, but should be kept for when it is.
+- Names: `StepOutcome` / `Continue` / `Terminate` are suggestions.
+
+### Tests
+
+There are currently only unit tests and the Python test script for the spring example. The new
+behavior needs tests that call the exported FMI functions directly.
+
+- [ ] Add two small test crates, one for FMI 2 and one for FMI 3. They must be separate, as the
+  exported function names would clash in one crate. The tests are Rust integration tests that call
+  the exported functions directly.
+- [ ] Test cases:
+  - The issue's sentinel test: initialize the `fmi3DoStep` outputs to `true`/NaN, and check that
+    they are written after a successful step.
+  - `terminateSimulation` / `fmi2Terminated` when `do_step` returns `Terminate`.
+  - `Error` when `do_step` returns an error or panics.
+  - NULL instance and output pointers.
+  - Wrong `fmuType`, guid / instantiation token and `eventModeUsed`.
+  - Too small `nValues`.
+  - Wrong first communication point, and a step past the stop time.
+  - Reading `time` in FMI 3.
+  - Experiment values passed to `exit_initialization_mode`, and forgotten after `Reset`.
+
+## Not included
+
+Inputs that can still be ignored, as the model description does not declare the corresponding
+capability: `visible`, `noSetFMUStatePriorToCurrentPoint`, `requiredIntermediateVariables`,
+`intermediateUpdate` and `earlyReturnAllowed`.
+
+## Possible later work
+
+- Logging: `loggingOn`, the logger callbacks and `SetDebugLogging`. Would also make it possible to
+  show the error messages from `do_step`.
+- `<DefaultExperiment>` in the model description, e.g., set with a struct attribute.
+- `GetFMUState` / `SetFMUState`, which would make `Discard` meaningful.

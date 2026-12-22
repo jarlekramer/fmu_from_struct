@@ -27,6 +27,15 @@ pub struct FmuInstance<T> {
     /// is owned here and freed on the next call to the string getter (or when the instance is
     /// freed).
     pub string_buffer: Vec<std::ffi::CString>,
+    /// The start time of the simulation run, given by the importer in the experiment setup
+    pub start_time: f64,
+    /// The stop time of the simulation run, if defined by the importer in the experiment setup
+    pub stop_time: Option<f64>,
+    /// The tolerance for internal solvers, if defined by the importer in the experiment setup
+    pub tolerance: Option<f64>,
+    /// The current simulation time of the FMU, i.e., the end time of the last successful step, or
+    /// the start time if no step has been taken yet
+    pub current_time: f64,
 }
 
 impl<T> FmuInstance<T> {
@@ -34,7 +43,21 @@ impl<T> FmuInstance<T> {
         Self {
             model,
             string_buffer: Vec::new(),
+            start_time: 0.0,
+            stop_time: None,
+            tolerance: None,
+            current_time: 0.0,
         }
+    }
+
+    /// Resets the values that belong to a single simulation run, i.e., the experiment setup and
+    /// the current time. Used when the instance is reset, as the importer must give a new
+    /// experiment setup before the next run.
+    pub fn reset_simulation_run(&mut self) {
+        self.start_time = 0.0;
+        self.stop_time = None;
+        self.tolerance = None;
+        self.current_time = 0.0;
     }
 }
 
