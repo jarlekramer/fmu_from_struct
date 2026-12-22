@@ -217,7 +217,8 @@ fn impl_instantiate(
 
             // The box is needed to avoid the model to be dropped when it goes out of scope.
             let fmu_instance = Box::new(
-                FmuInstance::new(#structure_name::default(), instance_info)
+                // The logger is created from the arguments in a later step of the logging plan
+                FmuInstance::new(#structure_name::default(), instance_info, Logger::default())
             );
 
             Box::into_raw(fmu_instance).cast::<ffi::c_void>()

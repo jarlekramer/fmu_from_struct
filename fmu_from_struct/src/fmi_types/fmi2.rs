@@ -29,12 +29,16 @@ pub enum fmi2StatusKind {
 // ------------------------- Custom function pointers ----------------------------------------------
 
 #[allow(non_camel_case_types)]
-pub type fmi2CallbackLogger = extern "C" fn(
+/// The logger callback from the importer. The message is a format string, as for `printf` in the C
+/// standard library, followed by the arguments for the format. The function is therefore
+/// C-variadic, as in the C header of the standard.
+pub type fmi2CallbackLogger = unsafe extern "C" fn(
     component_environment: *mut ffi::c_void,
     instance_name: *const ffi::c_char,
     status: FmiStatus,
     category: *const ffi::c_char,
     message: *const ffi::c_char,
+    ...
 );
 
 #[allow(non_camel_case_types)]

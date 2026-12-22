@@ -1,6 +1,6 @@
 //! The FMU instance wrapper around the user struct, with the state that the FMI standard needs.
 
-use crate::{ExperimentSetup, InitializationContext, InstanceInfo};
+use crate::{ExperimentSetup, InitializationContext, InstanceInfo, Logger};
 
 /// Relative tolerance used when comparing time values from the importer with the time of the FMU.
 /// Needed as the importer may compute the communication points in a different way than the FMU,
@@ -11,7 +11,14 @@ const RELATIVE_TIME_TOLERANCE: f64 = 1e-9;
 /// Wrapper around the user struct that is used as the actual FMU instance behind the instance
 /// pointer passed to the importer. It makes it possible to store data that the FMI standard needs,
 /// without requiring extra fields in the user struct. Only intended to be used by the derive macro.
+///
+/// The struct is `repr(C)`, with the logger as the first field, so that functions that do not know
+/// the type of the user struct can still get the logger from the instance pointer, with
+/// `logger_from_instance_ptr`.
+#[repr(C)]
 pub struct FmuInstance<T> {
+    /// Logs messages through the callback function from the importer. Must be the first field.
+    pub logger: Logger,
     /// The user struct that the macro is derived for
     pub model: T,
     /// Buffer for the strings returned by the string getter. The FMI standard requires that the
@@ -30,8 +37,9 @@ pub struct FmuInstance<T> {
 }
 
 impl<T> FmuInstance<T> {
-    pub fn new(model: T, instance_info: InstanceInfo) -> Self {
+    pub fn new(model: T, instance_info: InstanceInfo, logger: Logger) -> Self {
         Self {
+            logger,
             model,
             string_buffer: Vec::new(),
             context: InitializationContext {
@@ -101,12 +109,28 @@ impl<T> FmuInstance<T> {
     }
 }
 
+#[doc(hidden)]
+/// Returns the logger of the FMU instance behind the instance pointer, or `None` if the pointer is
+/// NULL. Used by functions that do not know the type of the user struct, e.g., the unimplemented
+/// functions and `SetDebugLogging`.
+///
+/// # Safety
+///
+/// The pointer must be NULL or a pointer to an `FmuInstance`, as returned by the instantiate
+/// functions, and the instance must not be used through other references while the returned
+/// reference is alive.
+pub unsafe fn logger_from_instance_ptr<'a>(instance_ptr: *mut std::ffi::c_void) -> Option<&'a mut Logger> {
+    // FmuInstance is repr(C) with the logger as the first field, so the logger is at the start
+    // of the instance, whatever the type of the user struct
+    unsafe { instance_ptr.cast::<Logger>().as_mut() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn instance_with_experiment(stop_time: Option<f64>) -> FmuInstance<()> {
-        let mut instance = FmuInstance::new((), InstanceInfo::default());
+        let mut instance = FmuInstance::new((), InstanceInfo::default(), Logger::default());
         instance.set_experiment(ExperimentSetup { start_time: 1.0, stop_time, tolerance: None });
         instance
     }
@@ -169,7 +193,7 @@ mod tests {
     fn reset_forgets_the_experiment_but_not_the_instance_info() {
         let instance_info = InstanceInfo { name: "instance".to_string(), ..Default::default() };
 
-        let mut instance = FmuInstance::new((), instance_info.clone());
+        let mut instance = FmuInstance::new((), instance_info.clone(), Logger::default());
         instance.set_experiment(ExperimentSetup { start_time: 1.0, stop_time: Some(2.0), tolerance: None });
         instance.current_time = 1.5;
         instance.terminated = true;
@@ -180,5 +204,20 @@ mod tests {
         assert_eq!(instance.context.instance, instance_info);
         assert_eq!(instance.current_time, 0.0);
         assert!(!instance.terminated);
+    }
+
+    #[test]
+    fn logger_is_at_the_start_of_the_instance() {
+        assert_eq!(std::mem::offset_of!(FmuInstance<()>, logger), 0);
+        assert_eq!(std::mem::offset_of!(FmuInstance<u8>, logger), 0);
+        assert_eq!(std::mem::offset_of!(FmuInstance<[f64; 7]>, logger), 0);
+
+        let mut instance = FmuInstance::new(1.0_f64, InstanceInfo::default(), Logger::default());
+        let instance_ptr = std::ptr::from_mut(&mut instance).cast::<std::ffi::c_void>();
+
+        let logger = unsafe { logger_from_instance_ptr(instance_ptr) }.unwrap();
+        assert!(std::ptr::eq(logger, &instance.logger));
+
+        assert!(unsafe { logger_from_instance_ptr(std::ptr::null_mut()) }.is_none());
     }
 }

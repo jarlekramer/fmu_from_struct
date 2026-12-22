@@ -6,12 +6,15 @@ mod fmu_functions;
 mod fmu_instance;
 mod initialization_context;
 mod instance_info;
+mod logger;
 
 pub use experiment_setup::ExperimentSetup;
 pub use fmu_functions::{FmuError, FmuFunctions, StepOutcome};
-pub use fmu_instance::FmuInstance;
+pub use fmu_instance::{logger_from_instance_ptr, FmuInstance};
 pub use initialization_context::InitializationContext;
 pub use instance_info::InstanceInfo;
+#[doc(hidden)]
+pub use logger::{error_message, panic_message, LogCategory, Logger};
 
 pub mod prelude {
     pub use std::ffi;
@@ -29,4 +32,5 @@ pub mod prelude {
     pub use super::ExperimentSetup;
     pub use super::InstanceInfo;
     pub use super::FmuInstance;
+    pub use super::Logger;
 }
