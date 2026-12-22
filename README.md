@@ -26,7 +26,7 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-fmu_from_struct = "0.3"
+fmu_from_struct = "0.4"
 ```
 
 In `src/lib.rs`:
