@@ -60,10 +60,11 @@ pub fn fmu_from_struct_derive(input: TokenStream) -> TokenStream {
     // Generate the code for the functional mockup interface
     let version_tokens = fmi_version.impl_fmi_version();
     
+    let default_tokens = model_management::impl_default(&input, &fields);
+
     let init_tokens = model_management::impl_init_functions(
-        fmi_version, 
-        name, 
-        &fields,
+        fmi_version,
+        name,
         &model_description.id
     );
     
@@ -79,6 +80,7 @@ pub fn fmu_from_struct_derive(input: TokenStream) -> TokenStream {
 
     quote! {
         #version_tokens
+        #default_tokens
         #init_tokens
         #get_tokens
         #set_tokens

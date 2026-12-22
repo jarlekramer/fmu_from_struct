@@ -37,7 +37,9 @@ impl SpringModel {
 #[cfg(all(feature = "fmi2", feature = "fmi3"))]
 compile_error!("Features 'fmi2' and 'fmi3' are mutually exclusive. Please select only one.");
 
-#[derive(Fmu, Default, Debug, Clone)]
+/// The `Fmu` derive also implements `Default`, with the start values from the attributes, so
+/// `Default` must not be derived here.
+#[derive(Fmu, Debug, Clone)]
 #[cfg_attr(feature = "fmi2", fmu_from_struct(fmi_version = 2))]
 #[cfg_attr(feature = "fmi3", fmu_from_struct(fmi_version = 3))]
 pub struct Spring {
@@ -60,7 +62,7 @@ pub struct Spring {
     pub acceleration: f64,
 
     /// The model which gets an interface
-    /// The option type is necessary as default values are required for the FMI interface.
+    /// The option type is necessary as all fields must implement `Default`.
     /// Otherwise, it is impossible to initialize the model before parameters are set.
     spring_model: Option<SpringModel>,
 }

@@ -251,6 +251,16 @@ fn start_values() {
 }
 
 #[test]
+fn default_has_the_start_values() {
+    // The macro implements Default, so the struct has the same start values in plain Rust code
+    let model = TestModel::default();
+
+    assert_eq!(model.gain, 2.0);
+    assert_eq!(model.label, "default label");
+    assert_eq!(model.steps, 0);
+}
+
+#[test]
 fn set_and_get_all_types() {
     let instance = Instance::new();
 
@@ -539,12 +549,16 @@ fn panic_in_do_step_gives_error() {
 fn reset_forgets_the_simulation_run() {
     let instance = Instance::new();
     instance.set_int32("terminate_at_step", 1);
+    instance.set_float64("gain", -1.5);
+    instance.set_string("label", "new label");
     assert_eq!(instance.initialize(1.0, Some(2.0), None), FmiStatus::Ok);
     assert!(instance.do_step(1.0, 0.5).terminate_simulation);
 
     assert_eq!(instance.reset(), FmiStatus::Ok);
 
-    // The model and the run state are back to the start values
+    // The model and the run state are back to the start values, also the custom ones
+    assert_eq!(instance.get_float64("gain"), 2.0);
+    assert_eq!(instance.get_string("label"), "default label");
     assert_eq!(instance.get_int32("terminate_at_step"), 0);
     assert_eq!(instance.get_int32("steps"), 0);
     assert_eq!(instance.time(), 0.0);

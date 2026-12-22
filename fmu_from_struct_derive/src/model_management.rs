@@ -5,7 +5,8 @@
 
 use proc_macro2::TokenStream as TokenStream2;
 
-use quote::quote;
+use quote::{quote, quote_spanned};
+use syn::spanned::Spanned;
 
 use crate::exported_unsafe_function_attributes;
 use crate::fmi_version::FmiVersion;
@@ -51,16 +52,60 @@ pub fn catch_panic(code: TokenStream2, panic_value: TokenStream2) -> TokenStream
     }
 }
 
+/// Implements `Default` for the struct. Fields with a `start_value` attribute get that value, and
+/// all other fields, including private ones, get the value from `Default` for their type. This
+/// makes `Default` the single definition of the start state of the model, so that it is the same
+/// after instantiation and after a reset, and the same as the start values in the model
+/// description.
+pub fn impl_default(input: &syn::DeriveInput, fields: &[FieldInformation]) -> TokenStream2 {
+    let structure_name = &input.ident;
+    let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
+
+    // FieldInformation::parse has already checked that this is a struct with named fields
+    let all_fields = match &input.data {
+        syn::Data::Struct(syn::DataStruct { fields: syn::Fields::Named(named), .. }) => &named.named,
+        _ => unreachable!("Only structs with named fields are supported"),
+    };
+
+    let field_values = all_fields.iter().map(|field| {
+        let name = field.ident.as_ref().expect("Only named fields are supported");
+
+        let start_value = fields.iter()
+            .find(|field_information| field_information.name == *name)
+            .and_then(FieldInformation::start_value_tokens);
+
+        match start_value {
+            Some(tokens) => quote! { #name: #tokens },
+            None => {
+                // Spanned on the field type, so that a type without Default is reported at the
+                // field, and not at the derive
+                let field_type = &field.ty;
+                quote_spanned! { field_type.span() =>
+                    #name: <#field_type as ::core::default::Default>::default()
+                }
+            },
+        }
+    });
+
+    quote! {
+        impl #impl_generics ::core::default::Default for #structure_name #type_generics #where_clause {
+            fn default() -> Self {
+                Self {
+                    #(#field_values,)*
+                }
+            }
+        }
+    }
+}
+
 pub fn impl_init_functions(
-    fmi_version: FmiVersion, 
-    model_name: &syn::Ident, 
-    fields: &[FieldInformation],
+    fmi_version: FmiVersion,
+    model_name: &syn::Ident,
     model_description_id: &str,
 ) -> TokenStream2 {
     let instantiate_tokens = impl_instantiate(
-        fmi_version, 
-        model_name, 
-        fields,
+        fmi_version,
+        model_name,
         model_description_id
     );
     let setup_experiment_tokens = impl_setup_experiment(fmi_version, model_name);
@@ -77,14 +122,14 @@ pub fn impl_init_functions(
     }
 }
 
-/// First initialization the model, before the parameters are read from the model description.
+/// First initialization the model, before the parameters are read from the model description. The
+/// model is created with `Default`, which the macro implements with the start values.
 ///
 /// Returns NULL, which means that the instantiation failed, if the arguments ask for something
 /// that the FMU can not provide, or if the id does not match the one in the model description.
 fn impl_instantiate(
-    fmi_version: FmiVersion, 
-    structure_name: &syn::Ident, 
-    fields: &[FieldInformation],
+    fmi_version: FmiVersion,
+    structure_name: &syn::Ident,
     model_description_id: &str,
 ) -> TokenStream2 {
     let attributes = exported_unsafe_function_attributes();
@@ -160,16 +205,6 @@ fn impl_instantiate(
         FmiVersion::Fmi3 => 3,
     };
 
-    // Find the fields with custom start values
-    let mut fields_with_start_value: Vec<syn::Ident> = vec![];
-    let mut start_value_tokens: Vec<TokenStream2> = vec![];
-    for field in fields.iter() {
-        if let Some(tokens) = field.start_value_tokens() {
-            fields_with_start_value.push(field.name.clone());
-            start_value_tokens.push(tokens);
-        }
-    }
-
     let instantiate_code = catch_panic(
         quote! {
             // The instance name and resource path are stored in the wrapper, and passed to the
@@ -181,16 +216,9 @@ fn impl_instantiate(
             );
 
             // The box is needed to avoid the model to be dropped when it goes out of scope.
-            let mut fmu_instance = Box::new(
+            let fmu_instance = Box::new(
                 FmuInstance::new(#structure_name::default(), instance_info)
             );
-
-            let instance = &mut fmu_instance.model;
-            
-            // Add custom start values here
-            #(
-                instance.#fields_with_start_value = #start_value_tokens;
-            )*
 
             Box::into_raw(fmu_instance).cast::<ffi::c_void>()
         },
@@ -356,7 +384,8 @@ pub fn impl_free_instance(fmi_version: FmiVersion, structure_name: &syn::Ident) 
     }
 }
 
-/// Reset the model if necessary
+/// Resets the model to the state it had after instantiation. The model is created again with
+/// `Default`, which the macro implements with the start values.
 pub fn impl_reset(
     fmi_version: FmiVersion, 
     structure_name: &syn::Ident, 

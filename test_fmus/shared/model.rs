@@ -7,7 +7,7 @@
 
 use fmu_from_struct::prelude::*;
 
-#[derive(Fmu, Default)]
+#[derive(Fmu)]
 #[cfg_attr(feature = "fmi2", fmu_from_struct(fmi_version = 2))]
 #[cfg_attr(feature = "fmi3", fmu_from_struct(fmi_version = 3))]
 pub struct TestModel {

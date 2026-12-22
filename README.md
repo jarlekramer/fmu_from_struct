@@ -34,7 +34,7 @@ In `src/lib.rs`:
 ```rust
 use fmu_from_struct::prelude::*;
 
-#[derive(Fmu, Default)]
+#[derive(Fmu)]
 #[fmu_from_struct(fmi_version = 2)]
 pub struct GainAdder {
     #[fmu_from_struct(parameter)]
@@ -59,8 +59,8 @@ impl FmuFunctions for GainAdder {
 The most important rules are:
 - Every `pub` field becomes an FMI variable. Private fields are ignored by the interface, and can be used for internal state.
 - The causality attributes `parameter`, `input` and `output` apply to the field they are placed on *and all following fields*, until a new causality attribute is given. Fields are parameters by default. In the example above, `a` and `b` are both inputs.
-- The `start_value` attribute sets the start value of a field, both in the model description and in the model itself. Fields without a start value get the value from `Default`.
-- The struct must implement `Default`, which is used to create the model before the parameters are set by the importer.
+- The `start_value` attribute sets the start value of a field, both in the model description and in the model itself. Fields without a start value get the value from `Default` for their type.
+- The macro implements `Default` for the struct, with the start values above, so `Default` must not be derived or implemented manually. All fields, also the private ones, must therefore have types that implement `Default`. The model is created with `Default` when it is instantiated and when it is reset by the importer. State that can not be created this way can be set up in `exit_initialization_mode` instead, e.g., by using an `Option` field.
 - The supported field types are `f64`, `i32`, `bool` and `String`. FMI 3 also supports `f32`, `i8`, `i16`, `i64`, `u8`, `u16`, `u32` and `u64`.
 - The `FmuFunctions` trait requires `do_step`, which returns:
   - `Ok(StepOutcome::Continue)` when the step was successful.
@@ -159,7 +159,7 @@ Functions for features that are not supported are still exported, as the standar
 | Initialization mode | ✅ | ✅ | ✅ Custom code in `exit_initialization_mode` |
 | Configuration mode | – | ✅ `fmi3EnterConfigurationMode` | ❌ |
 | Terminate | ✅ | ✅ | ⚠️ Returns `OK`, without calling the model |
-| Reset | ✅ | ✅ | ✅ The model is created again from `Default` |
+| Reset | ✅ | ✅ | ✅ The model is created again from `Default`, with the start values, as after instantiation |
 | Getting and setting variable values | ✅ | ✅ | ✅ All supported variable types |
 | Logging (logger callback and `SetDebugLogging`) | ✅ | ✅ | ❌ `SetDebugLogging` returns `OK`, but nothing is logged. Error messages from the model are dropped |
 | Getting and setting the FMU state | ✅ `canGetAndSetFMUstate` | ✅ `canGetAndSetFMUState` | ❌ |
