@@ -48,8 +48,10 @@ pub struct GainAdder {
 }
 
 impl FmuFunctions for GainAdder {
-    fn do_step(&mut self, _current_time: f64, _time_step: f64) {
+    fn do_step(&mut self, _current_time: f64, _time_step: f64) -> Result<StepOutcome, FmuError> {
         self.sum = self.gain * (self.a + self.b);
+
+        Ok(StepOutcome::Continue)
     }
 }
 ```
@@ -60,7 +62,11 @@ The most important rules are:
 - The `start_value` attribute sets the start value of a field, both in the model description and in the model itself. Fields without a start value get the value from `Default`.
 - The struct must implement `Default`, which is used to create the model before the parameters are set by the importer.
 - The supported field types are `f64`, `i32`, `bool` and `String`. FMI 3 also supports `f32`, `i8`, `i16`, `i64`, `u8`, `u16`, `u32` and `u64`.
-- The `FmuFunctions` trait requires `do_step`. It also has an optional `exit_initialization_mode` function, which can be used to set up internal state from the parameters before the simulation starts. It gets the experiment setup from the importer as an argument (`ExperimentSetup`, with the start time, and optionally the stop time and the tolerance for internal solvers). The values are only passed here, so store a copy in the struct if they are needed later.
+- The `FmuFunctions` trait requires `do_step`, which returns:
+  - `Ok(StepOutcome::Continue)` when the step was successful.
+  - `Ok(StepOutcome::Terminate)` when the step was successful, but the model asks the importer to stop the simulation (e.g., because an end condition is reached).
+  - `Err(...)` when the step failed. The error type, `FmuError`, is a boxed error, so the `?` operator works with any error type, and a string can be used with `Err("message".into())`. The FMU then returns an error to the importer, and the simulation stops. Panics are treated the same way.
+- The trait also has an optional `exit_initialization_mode` function, which can be used to set up internal state from the parameters before the simulation starts. It gets the experiment setup from the importer as an argument (`ExperimentSetup`, with the start time, and optionally the stop time and the tolerance for internal solvers). The values are only passed here, so store a copy in the struct if they are needed later. It returns `Result<(), FmuError>`, so the model can reject, e.g., invalid parameters.
 - The FMU itself checks that each step starts where the previous one ended (the start time for the first step), and returns an error if a step would go past the stop time.
 
 ## Building the FMU

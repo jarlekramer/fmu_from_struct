@@ -145,9 +145,17 @@ sizes, and the spring example's `test_run.py`.
 
 ### Step 4: `do_step` returns a result
 
-Proposed design (details to be decided):
+Status: done. Verified with a unit test (no steps after terminate), ctypes scripts for both FMI
+versions with a throwaway crate where parameters decide when it terminates, returns an error or
+panics, and FMPy's `simulate_fmu` with the same crate (FMPy stops the simulation at the step where
+the model terminates, for both FMI versions). The spring example still passes FMPy's validation
+and simulation, and `test_run.py`.
+
+Decided design:
 
 ```rust
+pub type FmuError = Box<dyn std::error::Error + Send + Sync>;
+
 pub enum StepOutcome {
     /// The step was completed, and the simulation can continue
     Continue,
@@ -164,6 +172,12 @@ pub trait FmuFunctions {
 }
 ```
 
+- `FmuError` is a boxed error alias, so `?` works with any error type and strings can be used with
+  `Err("message".into())`. The message is dropped for now, and is meant to be logged when logging
+  is supported.
+- `StepOutcome` is an enum rather than a `bool`, so that the returns are readable and new variants
+  (e.g., events or early return) can be added later.
+
 How the result is mapped to the FMI functions:
 
 | Result | FMI 2 | FMI 3 |
@@ -177,19 +191,16 @@ How the result is mapped to the FMI functions:
 the call, which the macro can not guarantee for user code, and retrying is only possible with
 `GetFMUState`/`SetFMUState`, which are not implemented.
 
-- [ ] Add `StepOutcome` and an error type to `fmu_from_struct`, and add them to the prelude.
-- [ ] Change the `do_step` signature, and propagate the result in the generated `DoStep` functions.
-- [ ] Let `exit_initialization_mode` return a `Result` as well, so that a model can reject invalid
-  parameters or an experiment setup it can not handle (e.g., a stop time outside the valid range,
-  as suggested by the standard).
-- [ ] Update the spring example, the README and the CHANGELOG (migration notes for the new
-  signatures).
-
-Open questions for step 4:
-- Error type: a custom `FmuError` (e.g., with a message), or
-  `Box<dyn std::error::Error + Send + Sync>`, so that `?` works with any error? The message can not
-  be shown to the user until logging is supported, but should be kept for when it is.
-- Names: `StepOutcome` / `Continue` / `Terminate` are suggestions.
+- [x] Added `FmuError` and `StepOutcome` to `fmu_from_struct`, and to the prelude.
+- [x] Changed the `do_step` signature, and propagated the result in the generated `DoStep`
+  functions. The time is moved to the end of the step for both `Continue` and `Terminate`.
+- [x] Added (not in the original plan): after `Terminate`, further `DoStep` calls give `Error`
+  without calling the model, until `Reset`. Both standards expect the importer to stop the
+  simulation at this point.
+- [x] `exit_initialization_mode` returns a `Result` as well. An error gives `Error` from
+  `ExitInitializationMode`.
+- [x] Updated the spring example (the "model not initialized" panic is now an error), the README
+  and the CHANGELOG.
 
 ### Tests
 

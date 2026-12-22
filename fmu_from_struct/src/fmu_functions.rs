@@ -1,0 +1,53 @@
+//! The functions that the user implements for the struct, and the types they return.
+
+use crate::ExperimentSetup;
+
+/// The error type returned by the functions in `FmuFunctions`. Any error type can be converted to
+/// it, so the `?` operator works with, e.g., `std::io::Error`, and a string can be used as an error
+/// with `Err("message".into())`.
+///
+/// An error makes the FMI function return `Error`, which means that the simulation can not
+/// continue. The message is not shown to the user yet, but is meant to be logged when logging is
+/// supported.
+pub type FmuError = Box<dyn std::error::Error + Send + Sync>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The outcome of a successful call to `FmuFunctions::do_step`.
+pub enum StepOutcome {
+    /// The step was completed, and the simulation can continue.
+    Continue,
+    /// The step was completed, but the model asks the importer to stop the simulation, e.g.,
+    /// because a end condition is reached. The values at the end of the step are still valid.
+    /// Further steps are not allowed, and give an error.
+    ///
+    /// In FMI 3, this sets `terminateSimulation` in `fmi3DoStep`. In FMI 2, `fmi2DoStep` returns
+    /// `fmi2Discard`, and `fmi2GetBooleanStatus(fmi2Terminated)` returns true, as described in the
+    /// standard.
+    Terminate,
+}
+
+/// Functions that must be implemented for any struct that uses this derive macro. The only required
+/// one is the `do_step`. The `exit_initialization_mode` has default behavior.
+pub trait FmuFunctions {
+    /// Steps the simulation forward in time, from `current_time` to `current_time + time_step`.
+    /// Necessary for all models.
+    ///
+    /// Returns `Ok(StepOutcome::Continue)` if the step was successful, or
+    /// `Ok(StepOutcome::Terminate)` to ask the importer to stop the simulation after this step.
+    /// An error means that the step failed, and the simulation can not continue.
+    fn do_step(&mut self, current_time: f64, time_step: f64) -> Result<StepOutcome, FmuError>;
+
+    /// Can be used to set internal (private) variables based on parameters from the model
+    /// description file. It Does nothing by default. Can be overridden if some custom 
+    /// initialization behavior is needed.
+    ///
+    /// The experiment setup from the importer (start time, and optionally stop time and tolerance)
+    /// is passed as an argument. It is only available here, so models that need it later must
+    /// store a copy in their own fields.
+    ///
+    /// An error means that the model can not be initialized, e.g., because of invalid parameters
+    /// or a time interval that the model is not valid for, and the simulation can not start.
+    fn exit_initialization_mode(&mut self, _experiment: &ExperimentSetup) -> Result<(), FmuError> {
+        Ok(())
+    }
+}

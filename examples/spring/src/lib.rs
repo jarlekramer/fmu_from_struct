@@ -73,8 +73,9 @@ pub struct Spring {
 }
 
 impl FmuFunctions for Spring {
-    /// Initialize the model after the fmi interface variables has been read and set.
-    fn exit_initialization_mode(&mut self, _experiment: &ExperimentSetup) {
+    /// Initialize the model after the fmi interface variables has been read and set. The experiment
+    /// setup (start time, stop time and tolerance) is not needed by this model.
+    fn exit_initialization_mode(&mut self, _experiment: &ExperimentSetup) -> Result<(), FmuError> {
         self.spring_model = Some(
             SpringModel {
                 mass: self.mass,
@@ -86,10 +87,13 @@ impl FmuFunctions for Spring {
                 acceleration: self.acceleration,
             }
         );
+
+        Ok(())
     }
     
-    /// Set necessary variables on the model, run do step, and then read the output
-    fn do_step(&mut self, _current_time: f64, time_step: f64) {
+    /// Set necessary variables on the model, run do step, and then read the output. Returns an error
+    /// if the model is not initialized, which makes the FMU return an error to the importer.
+    fn do_step(&mut self, _current_time: f64, time_step: f64) -> Result<StepOutcome, FmuError> {
         if let Some(ref mut model) = self.spring_model {
             model.external_force = self.external_force;
 
@@ -98,8 +102,10 @@ impl FmuFunctions for Spring {
             self.acceleration = model.acceleration;
             self.velocity     = model.velocity;
             self.position     = model.position;
+
+            Ok(StepOutcome::Continue)
         } else {
-            panic!("Model not initialized!");
+            Err("Model not initialized!".into())
         }
     }
 }

@@ -1,0 +1,172 @@
+//! The FMU instance wrapper around the user struct, with the state that the FMI standard needs.
+
+use crate::ExperimentSetup;
+
+/// Relative tolerance used when comparing time values from the importer with the time of the FMU.
+/// Needed as the importer may compute the communication points in a different way than the FMU,
+/// e.g., as `n * step_size` instead of summing the step sizes.
+const RELATIVE_TIME_TOLERANCE: f64 = 1e-9;
+
+#[doc(hidden)]
+/// Wrapper around the user struct that is used as the actual FMU instance behind the instance
+/// pointer passed to the importer. It makes it possible to store data that the FMI standard needs,
+/// without requiring extra fields in the user struct. Only intended to be used by the derive macro.
+pub struct FmuInstance<T> {
+    /// The user struct that the macro is derived for
+    pub model: T,
+    /// Buffer for the strings returned by the string getter. The FMI standard requires that the
+    /// returned strings are valid until a later function call on the same instance, so the memory
+    /// is owned here and freed on the next call to the string getter (or when the instance is
+    /// freed).
+    pub string_buffer: Vec<std::ffi::CString>,
+    /// The experiment setup of the current simulation run
+    pub experiment: ExperimentSetup,
+    /// The current simulation time of the FMU, i.e., the end time of the last successful step, or
+    /// the start time if no step has been taken yet
+    pub current_time: f64,
+    /// True if the model has asked the importer to terminate the simulation
+    pub terminated: bool,
+}
+
+impl<T> FmuInstance<T> {
+    pub fn new(model: T) -> Self {
+        Self {
+            model,
+            string_buffer: Vec::new(),
+            experiment: ExperimentSetup::default(),
+            current_time: 0.0,
+            terminated: false,
+        }
+    }
+
+    /// Stores the experiment setup from the importer, and sets the time to the start time.
+    pub fn set_experiment(&mut self, experiment: ExperimentSetup) {
+        self.experiment = experiment;
+        self.current_time = experiment.start_time;
+        self.terminated = false;
+    }
+
+    /// Resets the values that belong to a single simulation run, i.e., the experiment setup and
+    /// the current time. Used when the instance is reset, as the importer must give a new
+    /// experiment setup before the next run.
+    pub fn reset_simulation_run(&mut self) {
+        self.set_experiment(ExperimentSetup::default());
+    }
+
+    /// Checks that a step requested by the importer is valid, i.e.:
+    /// - the model has not asked to terminate the simulation
+    /// - the step size is larger than zero
+    /// - the step starts at the current time of the FMU (the start time for the first step, and
+    ///   the end of the previous step otherwise)
+    /// - the step does not end after the stop time, if defined
+    ///
+    /// Small differences, within a relative tolerance, are accepted, as the importer may compute
+    /// the time in a different way than the FMU.
+    pub fn is_valid_step(&self, current_communication_point: f64, communication_step_size: f64) -> bool {
+        if self.terminated {
+            return false;
+        }
+
+        if !(communication_step_size > 0.0) || !current_communication_point.is_finite() {
+            return false;
+        }
+
+        let tolerance = |a: f64, b: f64| {
+            RELATIVE_TIME_TOLERANCE * a.abs().max(b.abs()).max(communication_step_size)
+        };
+
+        let start_difference = (current_communication_point - self.current_time).abs();
+
+        if start_difference > tolerance(current_communication_point, self.current_time) {
+            return false;
+        }
+
+        if let Some(stop_time) = self.experiment.stop_time {
+            let end_time = current_communication_point + communication_step_size;
+
+            if end_time - stop_time > tolerance(end_time, stop_time) {
+                return false;
+            }
+        }
+
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn instance_with_experiment(stop_time: Option<f64>) -> FmuInstance<()> {
+        let mut instance = FmuInstance::new(());
+        instance.set_experiment(ExperimentSetup { start_time: 1.0, stop_time, tolerance: None });
+        instance
+    }
+
+    #[test]
+    fn first_step_must_start_at_start_time() {
+        let instance = instance_with_experiment(None);
+
+        assert!(instance.is_valid_step(1.0, 0.1));
+        assert!(!instance.is_valid_step(0.0, 0.1));
+        assert!(!instance.is_valid_step(1.1, 0.1));
+    }
+
+    #[test]
+    fn steps_must_continue_from_the_previous_step() {
+        let mut instance = instance_with_experiment(None);
+
+        // Sum of step sizes in the FMU vs. n * step size in the importer
+        for n in 0..1000 {
+            let importer_time = 1.0 + n as f64 * 0.1;
+            assert!(instance.is_valid_step(importer_time, 0.1), "step {}", n);
+            instance.current_time += 0.1;
+        }
+
+        assert!(!instance.is_valid_step(instance.current_time + 0.1, 0.1));
+        assert!(!instance.is_valid_step(instance.current_time - 0.1, 0.1));
+    }
+
+    #[test]
+    fn step_size_must_be_positive() {
+        let instance = instance_with_experiment(None);
+
+        assert!(!instance.is_valid_step(1.0, 0.0));
+        assert!(!instance.is_valid_step(1.0, -0.1));
+        assert!(!instance.is_valid_step(1.0, f64::NAN));
+        assert!(!instance.is_valid_step(f64::NAN, 0.1));
+    }
+
+    #[test]
+    fn steps_can_not_go_past_stop_time() {
+        let mut instance = instance_with_experiment(Some(2.0));
+
+        assert!(instance.is_valid_step(1.0, 1.0));
+        assert!(!instance.is_valid_step(1.0, 1.1));
+
+        // Ending exactly at the stop time, with floating point errors, is accepted
+        instance.current_time = 1.9000000000000001;
+        assert!(instance.is_valid_step(instance.current_time, 0.1));
+    }
+
+    #[test]
+    fn no_steps_after_terminate() {
+        let mut instance = instance_with_experiment(None);
+        instance.terminated = true;
+
+        assert!(!instance.is_valid_step(1.0, 0.1));
+    }
+
+    #[test]
+    fn reset_forgets_the_experiment() {
+        let mut instance = instance_with_experiment(Some(2.0));
+        instance.current_time = 1.5;
+        instance.terminated = true;
+
+        instance.reset_simulation_run();
+
+        assert_eq!(instance.experiment, ExperimentSetup::default());
+        assert_eq!(instance.current_time, 0.0);
+        assert!(!instance.terminated);
+    }
+}

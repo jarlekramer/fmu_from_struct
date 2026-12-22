@@ -52,27 +52,36 @@ pub fn impl_do_step(fmi_version: FmiVersion, structure_name: &syn::Ident) -> Tok
         },
     };
 
+    // The status returned when the model asks to terminate the simulation. In FMI 3, the request
+    // is given by the `terminateSimulation` output, and the step is successful. In FMI 2, the
+    // standard uses `fmi2Discard`, after which the importer can check `fmi2Terminated` and
+    // `fmi2LastSuccessfulTime` with the status functions.
+    let terminate_status_tokens = match fmi_version {
+        FmiVersion::Fmi2 => quote! { FmiStatus::Discard },
+        FmiVersion::Fmi3 => quote! { FmiStatus::Ok },
+    };
+
     // The output arguments in FMI 3 are always written, also when the step fails. The standard
     // says that the values are undefined after an error, but writing them avoids that importers
     // read uninitialized memory. Events and early return are not supported, so these are always
-    // false. Termination requests are not supported yet.
+    // false.
     let write_outputs_tokens = match fmi_version {
         FmiVersion::Fmi2 => quote! {},
         FmiVersion::Fmi3 => quote! {
             *event_handling_needed = false;
-            *terminate_simulation = false;
+            *terminate_simulation = fmu_instance.terminated;
             *early_return = false;
             *last_successful_time = fmu_instance.current_time;
         },
     };
 
+    // An error from the model and a panic are treated the same way, as a failed step. The error
+    // message is dropped, as logging is not supported yet.
     let do_step_code = catch_panic(
         quote! {
-            instance.do_step(current_communication_point, communication_step_size);
-
-            FmiStatus::Ok
+            instance.do_step(current_communication_point, communication_step_size).ok()
         },
-        quote! { FmiStatus::Error }
+        quote! { None }
     );
 
     let tokens = quote! {
@@ -82,9 +91,10 @@ pub fn impl_do_step(fmi_version: FmiVersion, structure_name: &syn::Ident) -> Tok
 
                 #check_outputs_tokens
 
-                // The step must start at the current time of the FMU, have a positive step size
-                // and not go past the stop time. The model is not called otherwise.
-                let status = if fmu_instance.is_valid_step(
+                // The step must start at the current time of the FMU, have a positive step size,
+                // not go past the stop time, and not come after a request to terminate. The model
+                // is not called otherwise.
+                let outcome: Option<StepOutcome> = if fmu_instance.is_valid_step(
                     current_communication_point,
                     communication_step_size
                 ) {
@@ -92,14 +102,26 @@ pub fn impl_do_step(fmi_version: FmiVersion, structure_name: &syn::Ident) -> Tok
 
                     #do_step_code
                 } else {
-                    FmiStatus::Error
+                    None
                 };
 
                 // After a successful step, the FMU has reached the end of the step. Otherwise,
                 // the time is unchanged.
-                if matches!(status, FmiStatus::Ok) {
-                    fmu_instance.current_time = current_communication_point + communication_step_size;
-                }
+                let status = match outcome {
+                    Some(outcome) => {
+                        fmu_instance.current_time = current_communication_point + communication_step_size;
+
+                        match outcome {
+                            StepOutcome::Continue => FmiStatus::Ok,
+                            StepOutcome::Terminate => {
+                                fmu_instance.terminated = true;
+
+                                #terminate_status_tokens
+                            },
+                        }
+                    },
+                    None => FmiStatus::Error,
+                };
 
                 #write_outputs_tokens
 

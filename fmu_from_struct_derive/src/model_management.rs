@@ -323,9 +323,12 @@ fn impl_exit_initialization_mode(
 
     let exit_code = catch_panic(
         quote! {
-            instance.exit_initialization_mode(&experiment);
-
-            FmiStatus::Ok
+            // An error from the model means that it can not be initialized. The error message is
+            // dropped, as logging is not supported yet.
+            match instance.exit_initialization_mode(&experiment) {
+                Ok(()) => FmiStatus::Ok,
+                Err(_) => FmiStatus::Error,
+            }
         },
         quote! { FmiStatus::Error }
     );
